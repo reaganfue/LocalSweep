@@ -59,7 +59,7 @@ public sealed partial class Scanner
     {
         DateTime now = DateTime.UtcNow;
         var items = new List<Candidate>();
-        int skipped = 0;
+        int skipped = 0, readErrors = 0;
         foreach (var rule in targets)
         {
             token.ThrowIfCancellationRequested();
@@ -70,7 +70,7 @@ public sealed partial class Scanner
                 if (!AllowedAncestors(start,rule)) { skipped++; continue; }
             }
             catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { continue; }
-            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { skipped++; continue; }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { skipped++; readErrors++; continue; }
 
             var todo = new Stack<DirectoryInfo>();
             todo.Push(new(start));
@@ -91,9 +91,9 @@ public sealed partial class Scanner
                             items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule) { Created = file.CreationTimeUtc });
                     }
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; readErrors++; }
             }
         }
-        return new(items.OrderByDescending(i=>i.Size).ToArray(),skipped);
+        return new(items.OrderByDescending(i=>i.Size).ToArray(),skipped) { ReadErrors=readErrors };
     }
 }

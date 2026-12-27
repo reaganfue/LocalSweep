@@ -9,6 +9,12 @@ internal sealed class Exclusions
     private static readonly char[] Invalid = Path.GetInvalidFileNameChars();
 
     public string[] Entries => paths.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    public Exclusions Copy()
+    {
+        var copy = new Exclusions();
+        copy.paths.UnionWith(paths);
+        return copy;
+    }
     public bool Matches(string path)
     {
         if (paths.Count == 0) return false;

@@ -3,46 +3,63 @@ using System.IO;
 
 namespace LocalSweep;
 
-public sealed record Finding(Candidate File, FileState State);
+public sealed record Finding(Candidate File, FileState State, Candidate? Current = null,
+                             bool? Eligible = null, string Reason = "");
 
 public static class Revalidator
 {
-    public static FileState Inspect(Candidate snapshot, string scope, DateTime now)
+    public static FileState Inspect(Candidate snapshot, string scope, DateTime now) =>
+        Observe(snapshot,scope,now).State;
+
+    public static Finding Observe(Candidate snapshot, string scope, DateTime now)
     {
+        Finding Skipped(string why) => new(snapshot,FileState.Skipped,null,false,why);
+        Finding Unknown(string why) => new(snapshot,FileState.Unknown,null,null,why);
         try
         {
             string path = snapshot.Path;
             Rule rule = snapshot.Rule;
             if (!Path.IsPathFullyQualified(path) || !char.IsAsciiLetter(path[0]) || path[1]!=':' ||
                 !string.Equals(Path.GetFullPath(path),path,StringComparison.Ordinal) ||
-                !Scanner.Within(path,scope) || !Scanner.Within(path,rule.Root)) return FileState.Skipped;
+                !Scanner.Within(path,scope) || !Scanner.Within(path,rule.Root))
+                return Skipped("路徑不在原掃描範圍或規則目錄內。");
 
             var file = new FileInfo(path);
-            if (!Scanner.AllowedExtension(file,rule) || file.DirectoryName == null) return FileState.Skipped;
+            if (!Scanner.AllowedExtension(file,rule) || file.DirectoryName == null)
+                return Skipped("副檔名或所在位置不符合規則。");
             if (new DriveInfo(path[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable))
-                return FileState.Unknown;
-            if (!Scanner.AllowedAncestors(file.DirectoryName,rule)) return FileState.Skipped;
+                return Unknown("目前無法確認這個本機磁碟。");
+            if (!Scanner.AllowedAncestors(file.DirectoryName,rule))
+                return Skipped("上層路徑包含連結、系統或離線目錄。");
 
             // FileInfo caches a single metadata read. Do not use Exists: it also returns false on access errors.
             var attributes = file.Attributes;
             if (attributes == (FileAttributes)(-1))
             {
                 _ = File.GetAttributes(path); // Distinguish missing from denied. A reappearing file is uncertain.
-                return FileState.Unknown;
+                return Unknown("取得屬性期間檔案狀態改變，請再次核對。");
             }
-            if ((attributes & Scanner.Skip) != 0) return FileState.Skipped;
-            if ((attributes & FileAttributes.Directory) != 0) return FileState.Changed;
-            if (file.Length != snapshot.Size || file.CreationTimeUtc != snapshot.Created ||
-                file.LastWriteTimeUtc != snapshot.Modified) return FileState.Changed;
-            return Scanner.Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now) ? FileState.Matched : FileState.Skipped;
+            if ((attributes & Scanner.Skip) != 0) return Skipped("已是連結、系統或離線項目。");
+            if ((attributes & FileAttributes.Directory) != 0)
+                return new(snapshot,FileState.Changed,null,false,"原檔案位置已變成資料夾。");
+
+            var current = new Candidate(path,file.Length,file.LastWriteTimeUtc,rule) {Created=file.CreationTimeUtc};
+            bool eligible = Scanner.Old(current.Created,current.Modified,now);
+            var state = !SameAttributes(current,snapshot) ? FileState.Changed : eligible ? FileState.Matched : FileState.Skipped;
+            return new(snapshot,state,current,eligible,eligible
+                ? "建立及修改時間都已超過 7 天。"
+                : "建立或修改時間未超過 7 天，或日期無效。");
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return FileState.Missing; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(snapshot,FileState.Missing,null,false,"檔案或所在目錄已不存在。"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                                   or NotSupportedException or System.Security.SecurityException)
         {
-            return FileState.Unknown;
+            return Unknown("無法讀取屬性，請檢查磁碟和權限後重試。");
         }
     }
+
+    internal static bool SameAttributes(Candidate left, Candidate right) =>
+        left.Size==right.Size && left.Modified==right.Modified && left.Created==right.Created;
 
     public static Task<Finding[]> VerifyAsync(Candidate[] files, string scope, IProgress<int>? progress, CancellationToken token)
         => Task.Run(() =>
@@ -53,7 +70,7 @@ public static class Revalidator
             for (int i=0; i<files.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
-                results[i] = new Finding(files[i],Inspect(files[i],scope,now));
+                results[i] = Observe(files[i],scope,now);
                 if (timer.ElapsedMilliseconds >= 100 || i+1 == files.Length)
                 {
                     progress?.Report(i+1);

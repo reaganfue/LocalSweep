@@ -29,7 +29,7 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.3" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v0.4" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
@@ -80,6 +80,9 @@
                     <Button Name="StartScan" DockPanel.Dock="Right" Style="{StaticResource Main}" Click="ScanClick" Padding="18,9" AutomationProperties.Name="開始掃描">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE721;" FontSize="16" Margin="0,0,8,0"/><TextBlock Name="ScanLabel" Text="開始掃描"/></StackPanel>
                     </Button>
+                    <Button Name="CompareScan" Content="重新掃描並比較" Click="CompareClick" DockPanel.Dock="Right"
+                            Style="{StaticResource Outline}" Foreground="{StaticResource Blue}" Margin="0,0,8,0" Padding="11,8"
+                            Visibility="Collapsed" IsEnabled="False" ToolTip="比較同一範圍，確認後才套用新清單。"/>
                     <Button Name="Browse" DockPanel.Dock="Right" Click="PickFolder" Content="選擇資料夾" Margin="0,0,6,0" Padding="12,8"/>
                     <Border DockPanel.Dock="Right" Background="{StaticResource Line}" Width="1" Margin="8,7,4,7"/>
                     <Button Name="Up" Padding="10,5" Margin="0,0,4,0" FontFamily="{StaticResource Symbols}" Content="&#xE74A;" ToolTip="掃描上一層" AutomationProperties.Name="掃描上一層" Click="UpClick" Visibility="Collapsed"/>
@@ -428,7 +431,10 @@
                     <DockPanel>
                         <Button Name="VerifyAll" DockPanel.Dock="Right" Content="重新核對全部" Style="{StaticResource Main}" VerticalAlignment="Center"
                                 Click="VerifyClick" ToolTipService.ShowOnDisabled="True"/>
-                        <Button Name="BackToPreview" DockPanel.Dock="Right" Content="清理預覽" Click="Navigate" Margin="7,0" VerticalAlignment="Center"/>
+                        <Button Name="CompareReview" DockPanel.Dock="Right" Content="重新掃描並比較" Click="CompareClick"
+                                Style="{StaticResource Outline}" Margin="8,0,0,0" VerticalAlignment="Center" Padding="11,8"
+                                ToolTipService.ShowOnDisabled="True"/>
+                        <Button Name="BackToPreview" DockPanel.Dock="Right" Content="清理預覽" Click="Navigate" Margin="4,0" VerticalAlignment="Center"/>
                         <TextBlock Name="ReviewStatus" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
                     </DockPanel>
                 </Border>

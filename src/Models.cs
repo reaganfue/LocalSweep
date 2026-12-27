@@ -36,7 +36,11 @@ public record Candidate(string Path, long Size, DateTime Modified, Rule Rule)
 {
     public DateTime Created { get; init; }
 }
-public record Preview(Candidate[] Items, int Skipped);
+public record Preview(Candidate[] Items, int Skipped)
+{
+    // An unreadable branch makes the preview incomplete. Intentionally skipped links do not.
+    public int ReadErrors { get; init; }
+}
 public record Batch(Report? Disk, Preview? Preview, string? DiskError, string? PreviewError);
 
 public sealed class Selection

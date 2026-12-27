@@ -69,6 +69,7 @@ Check("rules system folder at scan entry", (await isolated.ScanAsync(blocked,def
 Check("rules system ancestor inside rule", (await isolated.ScanAsync(nested,default)).Preview is {Items.Length:0,Skipped:>0});
 var sample = (await scanner.ScanAsync(cache,default)).Preview!;
 await ReviewChecks.Run(sample,cache,blocked,Check);
+ComparisonChecks.Run(sample,cache,Check);
 var oldest = sample.Items[0];
 Check("detail creation and write from same row", oldest.Created==File.GetCreationTimeUtc(oldest.Path)
     && oldest.Modified==File.GetLastWriteTimeUtc(oldest.Path) && oldest.Created!=oldest.Modified);

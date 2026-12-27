@@ -136,6 +136,10 @@ public partial class MainWindow : Window
         PreviewPanel.Visibility = VisibleIf(!busy && page == Page.Preview);
         ReviewPanel.Visibility = VisibleIf(!busy && page == Page.Review);
         Toolbar.Visibility = VisibleIf(page != Page.Review);
+        bool canCompare = chosenRoot!=null && result?.Preview!=null;
+        CompareScan.Visibility = VisibleIf(canCompare);
+        CompareScan.IsEnabled = CompareReview.IsEnabled = canCompare && !busy;
+        CompareReview.ToolTip = canCompare ? "重新掃描相同範圍，可選擇保留相符的勾選。" : "請先完成一次有清理預覽的掃描。";
         BusyPanel.Visibility = VisibleIf(busy);
         Navigation.IsEnabled = Toolbar.IsEnabled = !busy;
         StartScan.IsEnabled = !string.IsNullOrWhiteSpace(Target.Text);
@@ -218,14 +222,7 @@ public partial class MainWindow : Window
             result = batch;
             review.Reset(batch.Preview);
             RefreshCategories();
-            var notes = new List<string>();
-            if (batch.DiskError != null) notes.Add(batch.DiskError);
-            if (batch.PreviewError != null) notes.Add(batch.PreviewError);
-            if (batch.Disk is {Status:not "complete"} report)
-                notes.Add("磁碟分析：" + Units.Coverage(report.Status) + "。部分位置可能沒有讀取權限，容量只含已讀項目。");
-            if (batch.Preview is {Skipped:>0} preview)
-                notes.Add($"預覽略過 {preview.Skipped:N0} 個連結、系統、離線或無法讀取的項目。");
-            message = string.Join(" ",notes);
+            message = ScanNotes(batch);
             current = next;
         }
         catch (OperationCanceledException)
@@ -246,10 +243,22 @@ public partial class MainWindow : Window
             else ShowPage(current);
         }
     }
+    private static string ScanNotes(Batch batch)
+    {
+        var notes = new List<string>();
+        if (batch.DiskError != null) notes.Add(batch.DiskError);
+        if (batch.PreviewError != null) notes.Add(batch.PreviewError);
+        if (batch.Disk is {Status:not "complete"} report)
+            notes.Add("磁碟分析：" + Units.Coverage(report.Status) + "。部分位置可能沒有讀取權限，容量只含已讀項目。");
+        if (batch.Preview is {Skipped:>0} preview)
+            notes.Add($"預覽共略過 {preview.Skipped:N0} 項，其中 {preview.ReadErrors:N0} 項讀取失敗。");
+        return string.Join(" ",notes);
+    }
+
     private void CancelClick(object sender,RoutedEventArgs e)
     {
         CancelScan.IsEnabled = false;
-        BusyTitle.Text = checking ? "正在停止核對…" : "正在停止掃描…";
+        BusyTitle.Text = comparing ? "正在停止比較…" : checking ? "正在停止核對…" : "正在停止掃描…";
         active?.Cancel();
     }
     private void OnClosing(object? sender,CancelEventArgs e)
