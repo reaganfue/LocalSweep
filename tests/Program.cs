@@ -70,6 +70,8 @@ Check("rules system ancestor inside rule", (await isolated.ScanAsync(nested,defa
 var sample = (await scanner.ScanAsync(cache,default)).Preview!;
 await ReviewChecks.Run(sample,cache,blocked,Check);
 ComparisonChecks.Run(sample,cache,Check);
+SimulationChecks.Run(Check);
+await SimulationChecks.VerifyAsync(Check);
 var oldest = sample.Items[0];
 Check("detail creation and write from same row", oldest.Created==File.GetCreationTimeUtc(oldest.Path)
     && oldest.Modified==File.GetLastWriteTimeUtc(oldest.Path) && oldest.Created!=oldest.Modified);

@@ -29,7 +29,7 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.4" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v0.5" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
@@ -54,6 +54,12 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D9;" FontSize="18" Width="32"/>
                             <TextBlock Text="清理複核"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavSimulation" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理試算">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8EF;" FontSize="18" Width="32"/>
+                            <TextBlock Text="清理試算"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -378,6 +384,8 @@
                             <Button Grid.Column="4" Name="ResetFilters" Content="重設" Click="ResetReviewFilters" Padding="4,4" Foreground="{StaticResource Blue}" ToolTip="清除搜尋、篩選與排序條件"/>
                         </Grid>
                         <DockPanel DockPanel.Dock="Bottom" Margin="3,7,0,0">
+                            <Button Name="GoSimulation" DockPanel.Dock="Right" Content="清理試算  →" Click="Navigate" Foreground="{StaticResource Blue}" Padding="8,4" MinHeight="29"
+                                    ToolTip="比較三種清理策略，模擬核對全部已勾選檔案"/>
                             <Button Name="ReviewExclusions" DockPanel.Dock="Right" Content="排除清單" Click="ManageClick" Foreground="{StaticResource Blue}" Padding="8,4" MinHeight="29"/>
                             <TextBlock Name="ReviewSubtotal" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                         </DockPanel>
@@ -439,6 +447,7 @@
                     </DockPanel>
                 </Border>
             </Grid>
+            <local:SimulationPage x:Name="Simulation" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
             <Border Name="BusyPanel" Grid.Row="3" Style="{StaticResource Card}" Visibility="Collapsed">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420">
                     <TextBlock Text="&#xE9D2;" FontFamily="{StaticResource Symbols}" HorizontalAlignment="Center" FontSize="40" Foreground="{StaticResource Blue}"/>

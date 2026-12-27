@@ -25,17 +25,17 @@ public sealed partial class Scanner
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(local)) throw new IOException();
         return [
-            new(Path.Combine(local,"Temp"),"使用者暫存","暫存或記錄檔，仍可能由應用程式使用。",[".tmp",".temp",".log"]),
-            new(Path.Combine(local,"CrashDumps"),"錯誤傾印","應用程式當機時產生，可能仍有診斷用途。",[".dmp"]),
-            new(Path.Combine(local,"D3DSCache"),"DirectX 快取","著色器快取，之後可能需要重新編譯。"),
-            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Cache\Cache_Data"),"Chrome 快取","預設設定檔的網頁快取，之後可能需要重新下載。"),
-            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),"Edge 快取","預設設定檔的網頁快取，之後可能需要重新下載。"),
-            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Code Cache\js"),"Chrome 程式碼快取","Chrome 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。"),
-            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Code Cache\js"),"Edge 程式碼快取","Edge 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。"),
-            new(Path.Combine(local,@"npm-cache\_logs"),"npm 日誌","npm 操作記錄，排查套件安裝錯誤時可能需要保留。",[".log"]),
-            new(Path.Combine(local,@"pip\Cache\http-v2"),"pip 下載快取","pip 的 HTTP 回應快取，離線安裝時可能需要保留。"),
-            new(Path.Combine(local,@"pip\Cache\wheels"),"pip 套件快取","已建置的 Python 套件，下次安裝時可能需要重新建置。",[".whl"]),
-            new(Path.Combine(local,@"NuGet\v3-cache"),"NuGet 快取","NuGet 的套件來源快取，下次還原套件時可能需要連線。",[".dat"])
+            new(Path.Combine(local,"Temp"),"使用者暫存","暫存或記錄檔，仍可能由應用程式使用。",[".tmp",".temp",".log"]) { Impact=Impact.Confirm },
+            new(Path.Combine(local,"CrashDumps"),"錯誤傾印","應用程式當機時產生，可能仍有診斷用途。",[".dmp"]) { Impact=Impact.Preserve },
+            new(Path.Combine(local,"D3DSCache"),"DirectX 快取","著色器快取，之後可能需要重新編譯。") { Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Cache\Cache_Data"),"Chrome 快取","預設設定檔的網頁快取，之後可能需要重新下載。") { Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),"Edge 快取","預設設定檔的網頁快取，之後可能需要重新下載。") { Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Code Cache\js"),"Chrome 程式碼快取","Chrome 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。") { Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Code Cache\js"),"Edge 程式碼快取","Edge 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。") { Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"npm-cache\_logs"),"npm 日誌","npm 操作記錄，排查套件安裝錯誤時可能需要保留。",[".log"]) { Impact=Impact.Preserve },
+            new(Path.Combine(local,@"pip\Cache\http-v2"),"pip 下載快取","pip 的 HTTP 回應快取，離線安裝時可能需要保留。") { Impact=Impact.Confirm },
+            new(Path.Combine(local,@"pip\Cache\wheels"),"pip 套件快取","已建置的 Python 套件，下次安裝時可能需要重新建置。",[".whl"]) { Impact=Impact.Confirm },
+            new(Path.Combine(local,@"NuGet\v3-cache"),"NuGet 快取","NuGet 的套件來源快取，下次還原套件時可能需要連線。",[".dat"]) { Impact=Impact.Confirm }
         ];
     }
 

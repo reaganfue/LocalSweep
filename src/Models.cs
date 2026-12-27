@@ -31,7 +31,10 @@ public record Usage(string Path, long Size, bool IsDir, string Status, long Tota
     public string Icon => IsDir ? "\uE8B7" : "\uE8A5";
 }
 public record Report(string Root, long Size, long Count, string Status, Usage[] Items, Usage[] Large);
-public record Rule(string Root, string Category, string Reason, string[]? Extensions = null);
+public record Rule(string Root, string Category, string Reason, string[]? Extensions = null)
+{
+    public Impact Impact { get; init; } = Impact.Blocked;
+}
 public record Candidate(string Path, long Size, DateTime Modified, Rule Rule)
 {
     public DateTime Created { get; init; }

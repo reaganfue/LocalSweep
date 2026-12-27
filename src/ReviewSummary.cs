@@ -105,7 +105,11 @@ public sealed partial class ReviewModel
     public ReviewSummary CurrentReview => summary ??= new ReviewSummary(
         Rows.Where(r=>r.Chosen).Select(r=>new ReviewEntry(r,FileState.Pending)).ToArray());
 
-    private void InvalidateReview() => summary = pending = null;
+    private void InvalidateReview()
+    {
+        summary = pending = null;
+        LastSimulation = null;
+    }
 
     public ReviewSummary BeginReview()
     {
