@@ -1,0 +1,305 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace LocalSweep;
+
+public partial class MainWindow : Window
+{
+    private enum Page { Home, Analysis, Preview }
+    private readonly Scanner scanner;
+    private readonly ReviewModel review = new();
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Stopwatch elapsed = new();
+    private CancellationTokenSource? active;
+    private Batch? result;
+    private bool closing, large, loadingDrives;
+    private Page current;
+    private string? chosenRoot;
+    private string? message;
+
+    public MainWindow() : this(new Scanner()) { }
+
+    public MainWindow(Scanner scanner)
+    {
+        this.scanner = scanner;
+        InitializeComponent();
+        Width = Math.Min(Width,SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height,SystemParameters.WorkArea.Height);
+        review.Changed += () => { SelectedCount.Text = review.SelectedCount; SelectedSize.Text = review.SelectedSize; };
+        timer.Tick += (_,_) => UpdateTime();
+        LoadDrives(initial: true);
+        ResetResults();
+        ShowPage(Page.Home);
+    }
+
+    private void LoadDrives(bool initial = false)
+    {
+        var volumes = Volume.Read().ToArray();
+        var drive = volumes.FirstOrDefault(v=>Target.Text.StartsWith(v.Root,StringComparison.OrdinalIgnoreCase)) ?? volumes.FirstOrDefault();
+        // A refresh updates capacity only. Mark a row selected only for an exact root.
+        loadingDrives = true;
+        try
+        {
+            Drives.ItemsSource = volumes;
+            Drives.SelectedItem = initial ? drive : volumes.FirstOrDefault(v=>Target.Text.Equals(v.Root,StringComparison.OrdinalIgnoreCase));
+        }
+        finally { loadingDrives = false; }
+        if (drive == null)
+        {
+            DriveName.Text = "沒有可讀取的磁碟";
+            Free.Text = UsedPercent.Text = "—";
+            DriveSummary.Text = "請連接磁碟後重新整理。";
+            FillArc.Data = null;
+            return;
+        }
+        ShowVolume(drive);
+        if (initial) Target.Text = drive.Root;
+    }
+
+    private void RefreshDrives(object sender,RoutedEventArgs e) => LoadDrives();
+
+    private void DriveSelected(object sender,SelectionChangedEventArgs e)
+    {
+        if (loadingDrives || Drives.SelectedItem is not Volume drive) return;
+        ShowVolume(drive);
+        Target.Text = drive.Root;
+    }
+
+    private void ShowVolume(Volume drive)
+    {
+        DriveName.Text = drive.Label;
+        Free.Text = Units.Format(drive.Free);
+        DriveSummary.Text = $"已使用 {Units.Format(drive.Total-drive.Free)}     /     總容量 {Units.Format(drive.Total)}";
+        UsedPercent.Text = $"{drive.Percent:0.#}%";
+        double fraction = Math.Clamp(drive.Percent/100,0,.99999);
+        double rad = fraction * Math.Tau;
+        var curve = new PathFigure { StartPoint = new Point(87,7) };
+        curve.Segments.Add(new ArcSegment(new Point(87+80*Math.Sin(rad),87-80*Math.Cos(rad)),new Size(80,80),
+            0,fraction > .5,SweepDirection.Clockwise,true));
+        FillArc.Data = fraction == 0 ? null : new PathGeometry([curve]);
+    }
+
+    private void TargetChanged(object sender,TextChangedEventArgs e)
+    {
+        if (!IsInitialized || active != null) return;
+        message = null;
+        if (result != null) ResetResults();
+        if (Drives.SelectedItem is Volume selected && !Target.Text.Equals(selected.Root,StringComparison.OrdinalIgnoreCase))
+            Drives.SelectedItem = null;
+        var drive = Drives.Items.OfType<Volume>().FirstOrDefault(v=>Target.Text.StartsWith(v.Root,StringComparison.OrdinalIgnoreCase));
+        if (drive != null) ShowVolume(drive);
+        ShowPage(current);
+    }
+
+    private void ResetResults()
+    {
+        result = null;
+        chosenRoot = null;
+        large = false;
+        review.Reset(null);
+        UsageList.ItemsSource = null;
+        PreviewList.ItemsSource = null;
+        Categories.ItemsSource = null;
+    }
+
+    private void Navigate(object sender,RoutedEventArgs e) =>
+        ShowPage(sender == NavHome ? Page.Home : sender == NavAnalysis ? Page.Analysis : Page.Preview);
+
+    private static Visibility VisibleIf(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+
+    private void ShowPage(Page page)
+    {
+        current = page;
+        bool busy = active != null;
+        foreach (var nav in new[]{NavHome,NavAnalysis,NavPreview}) nav.Tag = null;
+        (page == Page.Home ? NavHome : page == Page.Analysis ? NavAnalysis : NavPreview).Tag = "active";
+        Heading.Text = page switch { Page.Home => "磁碟概覽", Page.Analysis => "空間分析", _ => "清理預覽" };
+        Subtitle.Text = page switch
+        {
+            Page.Home => "選擇要分析的磁碟或資料夾，查看空間占用情形。",
+            Page.Analysis => "依占用空間排序。雙擊資料夾可掃描下一層。",
+            _ => "限指定範圍內的已知暫存與快取，建立及最後修改都須超過 7 天。"
+        };
+        Home.Visibility = VisibleIf(!busy && page == Page.Home);
+        Analysis.Visibility = VisibleIf(!busy && page == Page.Analysis);
+        PreviewPanel.Visibility = VisibleIf(!busy && page == Page.Preview);
+        BusyPanel.Visibility = VisibleIf(busy);
+        Navigation.IsEnabled = Toolbar.IsEnabled = !busy;
+        StartScan.IsEnabled = !string.IsNullOrWhiteSpace(Target.Text);
+        ScanLabel.Text = result == null ? "開始掃描" : "重新掃描";
+        Up.Visibility = VisibleIf(page != Page.Home && chosenRoot != null && Directory.GetParent(chosenRoot) != null);
+        NoticeText.Text = busy ? null : message;
+        Notice.Visibility = VisibleIf(!string.IsNullOrEmpty(NoticeText.Text));
+        if (!busy && page == Page.Analysis) ShowAnalysis();
+        if (!busy && page == Page.Preview) ShowPreview();
+    }
+
+    private void PickFolder(object sender,RoutedEventArgs e)
+    {
+        var picker = new OpenFolderDialog { Title = "選擇要掃描的本機資料夾", AddToRecent = false, Multiselect = false };
+        if (picker.ShowDialog(this) == true) Target.Text = picker.FolderName;
+    }
+
+    private void PathKey(object sender,KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || !StartScan.IsEnabled) return;
+        e.Handled = true;
+        Start();
+    }
+    private void ScanClick(object sender,RoutedEventArgs e) => Start();
+    private void UpClick(object sender,RoutedEventArgs e)
+    {
+        if (chosenRoot != null && Directory.GetParent(chosenRoot) is { } parent) Start(parent.FullName);
+    }
+    private void GoDeeper(object sender,RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: Usage { IsDir:true } row }) Start(row.Path);
+    }
+    private void OpenRow(object sender,MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source &&
+            ItemsControl.ContainerFromElement(UsageList,source) is ListBoxItem { DataContext: Usage { IsDir:true } row })
+            Start(row.Path);
+    }
+    private void UsageKey(object sender,KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && UsageList.SelectedItem is Usage { IsDir:true } row) { e.Handled=true; Start(row.Path); }
+    }
+
+    private void UpdateTime() => BusyTime.Text = $"正在讀取目錄與檔案大小   ·   已耗時 {(int)elapsed.Elapsed.TotalSeconds:N0} 秒";
+
+    private async void Start(string? path = null)
+    {
+        if (active != null) return;
+        var next = current == Page.Preview ? Page.Preview : Page.Analysis;
+        if (path != null) Target.Text = path;
+        var target = Target.Text;
+        ResetResults();
+        using var request = new CancellationTokenSource();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(request.Token,timeout.Token);
+        active = request;
+        message = null;
+        BusyTitle.Text = "正在分析空間與清理候選";
+        CancelScan.IsEnabled = true;
+        elapsed.Restart();
+        UpdateTime();
+        timer.Start();
+        ShowPage(current);
+        try
+        {
+            var batch = await scanner.ScanAsync(target,linked.Token);
+            linked.Token.ThrowIfCancellationRequested();
+            if (active != request) return;
+            chosenRoot = Scanner.LocalDirectory(target);
+            Target.Text = chosenRoot;
+            Target.CaretIndex = Target.Text.Length;
+            Target.ScrollToEnd();
+            result = batch;
+            review.Reset(batch.Preview);
+            Categories.ItemsSource = new[]{"全部分類"}.Concat(review.Rows.Select(r=>r.File.Rule.Category).Distinct()).ToArray();
+            Categories.SelectedIndex = 0;
+            var notes = new List<string>();
+            if (batch.DiskError != null) notes.Add(batch.DiskError);
+            if (batch.PreviewError != null) notes.Add(batch.PreviewError);
+            if (batch.Disk is {Status:not "complete"} report)
+                notes.Add("磁碟分析：" + Units.Coverage(report.Status) + "。部分位置可能沒有讀取權限，容量只含已讀項目。");
+            if (batch.Preview is {Skipped:>0} preview)
+                notes.Add($"預覽略過 {preview.Skipped:N0} 個連結、系統、離線或無法讀取的項目。");
+            message = string.Join(" ",notes);
+            current = next;
+        }
+        catch (OperationCanceledException)
+        {
+            message = timeout.IsCancellationRequested ? "掃描已逾時，請縮小範圍再試。" : "掃描已取消。可以更換路徑或重新掃描。";
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or Win32Exception)
+        {
+            message = ex.GetType()==typeof(IOException) && ex.Message.StartsWith("請選擇") ? ex.Message :
+                "找不到可讀取的本機資料夾。請檢查路徑、權限，並避開連結或網路磁碟。";
+        }
+        finally
+        {
+            timer.Stop();
+            elapsed.Stop();
+            active = null;
+            if (closing) Close();
+            else ShowPage(current);
+        }
+    }
+    private void CancelClick(object sender,RoutedEventArgs e)
+    {
+        CancelScan.IsEnabled = false;
+        BusyTitle.Text = "正在停止掃描…";
+        active?.Cancel();
+    }
+    private void OnClosing(object? sender,CancelEventArgs e)
+    {
+        if (active == null) return;
+        closing = true;
+        e.Cancel = true;
+        active.Cancel();
+    }
+    private void ChangeView(object sender,RoutedEventArgs e)
+    {
+        large = sender == BySize;
+        ShowAnalysis();
+    }
+
+    private void ShowAnalysis()
+    {
+        var disk = result?.Disk;
+        TotalSize.Text = disk == null || disk.Status=="unavailable" ? "—" : Units.Format(disk.Size);
+        FileCount.Text = disk == null || disk.Status=="unavailable" ? "—" : disk.Count.ToString("N0");
+        CandidateSize.Text = result?.Preview == null ? "—" : Units.Format(review.Total);
+        ByFolder.Style = (Style)FindResource(!large ? "Main" : typeof(Button));
+        BySize.Style = (Style)FindResource(large ? "Main" : typeof(Button));
+        var rows = large ? disk?.Large : disk?.Items;
+        UsageList.ItemsSource = rows;
+        UsageEmpty.Text = result == null ? "請先選擇路徑，再按「開始掃描」。" :
+            disk == null || disk.Status == "unavailable" ? "目前沒有可用的分析結果。" :
+            large ? "這個範圍沒有引擎列出的大型檔案。" :
+            disk.Status == "partial" ? "沒有可讀的項目。" : "這個資料夾沒有列出的項目。";
+        UsageEmpty.Visibility = VisibleIf(rows is not {Length:>0});
+        UpdateHint();
+    }
+    private void ShowUsagePath(object sender,SelectionChangedEventArgs e) => UpdateHint();
+    private void UpdateHint()
+    {
+        ItemHint.Text = UsageList.SelectedItem is Usage row ? row.Path :
+            large ? "顯示引擎篩選的大型檔案。選取可查看完整路徑。" :
+            "占比以本次掃描為準。系統保留區、排除項目和硬連結可能造成容量差異。";
+        ItemHint.TextTrimming = TextTrimming.CharacterEllipsis;
+        ItemHint.TextWrapping = TextWrapping.NoWrap;
+        ItemHint.ToolTip = ItemHint.Text;
+    }
+
+    private void ShowPreview()
+    {
+        var filtered = Categories.SelectedIndex > 0
+            ? review.Rows.Where(r=>r.File.Rule.Category == Categories.SelectedItem as string).ToArray() : review.Rows;
+        PreviewList.ItemsSource = filtered;
+        PreviewEmpty.Visibility = VisibleIf(filtered.Length==0);
+        PreviewEmpty.Text = result == null ? "選擇路徑後按「開始掃描」，即可預覽候選項目。" :
+            result.Preview == null ? "目前無法取得預覽。" : "這個範圍內沒有符合規則的候選檔案。";
+        PreviewNote.Text = "檢查目前使用者的 Temp 暫存與日誌、錯誤傾印、DirectX、Chrome 和 Edge 預設快取。";
+        SelectVisible.IsEnabled = ClearSelected.IsEnabled = filtered.Length > 0;
+        Categories.IsEnabled = filtered.Length > 0;
+    }
+    private void FilterPreview(object sender,SelectionChangedEventArgs e)
+    {
+        if (IsInitialized && current==Page.Preview) ShowPreview();
+    }
+    private void ToggleAll(object sender,RoutedEventArgs e)
+    {
+        if (sender == SelectVisible) review.SetAll(PreviewList.Items.OfType<CandidateRow>(),true);
+        else review.SetAll(review.Rows,false);
+    }
+}

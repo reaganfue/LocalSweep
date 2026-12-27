@@ -1,0 +1,7 @@
+/.tools/
+/app/
+/artifacts/
+**/bin/
+**/obj/
+/engine/analyze.exe
+*.user

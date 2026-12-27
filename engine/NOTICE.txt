@@ -1,0 +1,9 @@
+LocalSweep uses the unmodified Mole Windows analyzer, V1.48.0-windows (x64).
+Copyright the Mole contributors. Distributed under GNU GPL v3. See LICENSE.txt.
+Official binary and checksums
+https://github.com/tw93/Mole/releases/tag/V1.48.0-windows
+Corresponding source and build instructions
+https://github.com/tw93/Mole/tree/V1.48.0-windows
+https://github.com/tw93/Mole/archive/refs/tags/V1.48.0-windows.zip
+LocalSweep is independent of the Mole project. Its only invocation of this tool uses JSON mode.
+The upstream console tool has its own interactive features. Start LocalSweep.exe to use the read-only GUI.

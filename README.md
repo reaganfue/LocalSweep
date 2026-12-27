@@ -1,0 +1,65 @@
+# LocalSweep
+
+LocalSweep 是 Windows 11 x64 的繁體中文磁碟分析工具。選擇磁碟或資料夾後，可以依大小逐層查看空間分布，再檢視已知快取與暫存檔。
+
+**本版只做預覽。** 勾選後會加總檔案大小，沒有刪除、移動或清空資源回收筒的操作。你可以用一般使用者權限執行。
+
+## 從原始碼開始
+
+需要 Windows 11 x64、[PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) 和網路連線。可用 Git 取得專案，或從 GitHub 下載 ZIP 並解壓縮。儲存庫不含預先建好的執行檔。
+
+```powershell
+git clone https://github.com/reaganfue/LocalSweep.git
+Set-Location LocalSweep
+pwsh -NoProfile -File .\Build.ps1
+```
+
+若使用 ZIP，直接在解壓縮後、含有 `Build.ps1` 的資料夾執行最後一行即可。
+
+[建置腳本](Build.ps1) 首次建置會下載並核對 .NET SDK 10.0.405 與 Mole Windows 分析器的雜湊，並還原 Windows x64 執行套件。SDK 置於專案的 `.tools/`，套件位置依 NuGet 設定而定。腳本不修改系統 PATH。建置完成後，雙擊 `app\LocalSweep.exe`。程式自帶執行環境，移到另一台電腦時請複製整個 `app` 資料夾。
+
+## 掃描與檢視
+
+1. 在「磁碟概覽」選擇磁碟、按「選擇資料夾」或輸入完整路徑，再按「開始掃描」。第一次可先選一個小資料夾。
+2. 在「空間分析」按大小查看本層項目，或切換到「大型檔案」。雙擊資料夾、按列上的箭頭或按 Enter 可重新掃描下一層。路徑左邊的向上按鈕可回上一層。
+3. 在「清理預覽」查看候選原因、路徑、大小和修改日期。勾選預設為空。「勾選此分類」加入目前顯示的項目，「取消勾選」清空所有分類的勾選。
+4. 如需中斷，按「取消掃描」並等候掃描停止。重新整理磁碟容量會保留目前路徑。更換範圍、重新掃描或關閉程式會清空本次結果。
+
+### 清理預覽涵蓋哪些檔案？
+
+只有所選範圍內、位於目前使用者 `%LOCALAPPDATA%` 下列位置，且建立和最後修改時間都已超過七天的檔案才會列入。預覽略過連結、系統及離線項目。
+
+| 分類 | 相對位置 | 檔案範圍 |
+| --- | --- | --- |
+| 使用者暫存 | `Temp` | `.tmp`、`.temp`、`.log` |
+| 錯誤傾印 | `CrashDumps` | `.dmp` |
+| DirectX | `D3DSCache` | 著色器快取 |
+| Chrome | `Google\Chrome\User Data\Default\Cache\Cache_Data` | 預設設定檔的網頁快取 |
+| Edge | `Microsoft\Edge\User Data\Default\Cache\Cache_Data` | 預設設定檔的網頁快取 |
+
+例如，下載資料夾裡的 `example.tmp` 會計入空間分析，但不會出現在清理預覽。即使列為候選，檔案仍可能在使用中或有診斷價值。
+
+### 容量與隱私
+
+- 占比以本次掃描已讀取的大小為分母。讀取不完整會標明狀態，無法計算時顯示「—」。系統保留空間、硬連結、壓縮與無法讀取的目錄都可能影響合計。勾選容量按檔案長度試算，不能當作實際可釋放空間。
+- 掃描結果只留在記憶體。LocalSweep 不上傳掃描結果。Windows 可能把雲端掛載磁碟列為本機磁碟，掃描時其同步服務可能連線。只想分析本機資料時，請先確認磁碟名稱與路徑。
+- 若掃描逾 30 分鐘或權限不足，可改選較小且可讀取的資料夾。若分析器驗證失敗，請比對建置腳本中的版本及雜湊，勿以未知來源的檔案替換。
+
+## 開發與測試
+
+[WPF 介面](src/MainWindow.xaml) 由 [視窗程式](src/MainWindow.xaml.cs) 協調。[Scanner.cs](src/Scanner.cs) 使用 Mole 的 JSON 模式分析磁碟，[Candidates.cs](src/Candidates.cs) 獨立判斷預覽候選。兩種結果分開計算。
+
+重建前請先關閉執行中的 LocalSweep。在可開啟 Windows 視窗的環境執行下列命令。
+
+```powershell
+pwsh -NoProfile -File .\Build.ps1 -Test
+powershell.exe -NoProfile -STA -File .\tests\Smoke.ps1
+```
+
+第一行執行核心與 WPF 測試後建置程式，第二行用 Windows UI Automation 操作打包後的程式。測試會在 `artifacts/` 保留隔離樣本及畫面，並讀取 `.tools/` 測試中斷與重掃。若要測試磁碟根目錄入口，可在第二行加上 `-Drive`，測試會在目前登入工作階段暫時把樣本目錄對應到空閒磁碟代號，完成後解除對應。
+
+## 上游專案
+
+LocalSweep 獨立開發，使用 [Mole Windows V1.48.0](https://github.com/tw93/Mole/releases/tag/V1.48.0-windows) 的原版磁碟分析器。請從 `LocalSweep.exe` 啟動。直接開啟 `engine\analyze.exe` 會進入上游工具的互動介面，具備本程式未提供的檔案操作功能。
+
+上游分析器的來源與 GPL 授權請見 [NOTICE](engine/NOTICE.txt) 及 [LICENSE](engine/LICENSE.txt)。

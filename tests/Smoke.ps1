@@ -1,0 +1,112 @@
+# Run with Windows PowerShell 5.1. Only interact with the instance launched here.
+param([switch]$Drive)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$workspace = Split-Path -Parent $PSScriptRoot
+$exe = Join-Path $workspace 'app\LocalSweep.exe'
+$sample = Join-Path $workspace ('artifacts\smoke-' + [guid]::NewGuid().ToString('N'))
+$child = Join-Path $sample ([string][char]0x6E2C + [char]0x8A66 + ' folder')
+[IO.Directory]::CreateDirectory($child) | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $child 'one.tmp'),[byte[]]::new(300))
+[IO.File]::WriteAllBytes((Join-Path $sample 'two.tmp'),[byte[]]::new(100))
+function Get-SampleManifest {
+    Get-ChildItem -LiteralPath $sample -File -Recurse | ForEach-Object {
+        '{0}|{1}|{2}|{3}' -f $_.FullName,$_.LastWriteTimeUtc.Ticks,$_.CreationTimeUtc.Ticks,(Get-FileHash -LiteralPath $_.FullName).Hash
+    }
+}
+$before = @(Get-SampleManifest)
+$aliasCreated = $false
+$process = $null
+try {
+    if ($Drive) {
+        # Temporary, session-local DOS drive for this test folder. No mount or format.
+        # Remove only the exact association made by this run, without broadcasting it.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TestDrive {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern bool DefineDosDevice(int flags, string drive, string target);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern uint QueryDosDevice(string drive, StringBuilder target, int length);
+    public static string Target(string drive) {
+        var text = new StringBuilder(32768);
+        if (QueryDosDevice(drive,text,text.Capacity) != 0) return text.ToString();
+        if (Marshal.GetLastWin32Error() == 2) return null;
+        throw new System.ComponentModel.Win32Exception();
+    }
+}
+'@
+        $letter = 90..75 | ForEach-Object { ([string][char]$_)+':' } | Where-Object { ![TestDrive]::Target($_) } | Select-Object -First 1
+        if (!$letter) { throw 'No free test drive' }
+        $mapping = '\??\' + $sample
+        $aliasCreated = [TestDrive]::DefineDosDevice(9,$letter,$mapping)
+        if (!$aliasCreated -or [TestDrive]::Target($letter) -ne $mapping) { throw 'Cannot verify test mapping' }
+        Write-Output "Temporary drive $letter for $sample"
+    }
+    $process = Start-Process -FilePath $exe -PassThru -WorkingDirectory $sample -WindowStyle Normal
+    $deadline = [datetime]::UtcNow.AddSeconds(25)
+    do {
+        Start-Sleep -Milliseconds 150
+        $process.Refresh()
+        if ($process.HasExited -or [datetime]::UtcNow -gt $deadline) {throw 'Window did not open'}
+    } until ($process.MainWindowHandle -ne [IntPtr]::Zero)
+    $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    function Find-Widget([string]$id) {
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+        $window.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+    }
+    function Wait-Widget([string]$id, [string]$expected='') {
+        $end = [datetime]::UtcNow.AddSeconds(20)
+        do {
+            Start-Sleep -Milliseconds 100
+            $control=Find-Widget $id
+            if ($control -and -not $control.Current.IsOffscreen -and (!$expected -or $control.Current.Name -eq $expected)) { return $control }
+        } while ([datetime]::UtcNow -lt $end)
+        throw "Control $id did not reach '$expected'"
+    }
+    function Invoke-Widget([string]$id) {
+        (Wait-Widget $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    Write-Output ('Build ' + (Get-FileHash -LiteralPath $exe).Hash)
+    Write-Output ('Engine ' + (Get-FileHash -LiteralPath (Join-Path $workspace 'app\engine\analyze.exe')).Hash)
+    $target = Wait-Widget 'Target'
+    $value = $target.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    if ($Drive) {
+        $drives = Wait-Widget 'Drives'
+        $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+        $matched = $false
+        foreach($row in $drives.FindAll([Windows.Automation.TreeScope]::Children,$condition)) {
+            $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            if ($value.Current.Value -eq ($letter+'\')) { $matched = $true; break }
+        }
+        if (!$matched -or [TestDrive]::Target($letter) -ne $mapping) { throw 'Did not select isolated drive' }
+        Write-Output "PASS selected drive root $($value.Current.Value)"
+    } else {
+        $value.SetValue($sample)
+    }
+    Invoke-Widget 'StartScan'
+    $size = Wait-Widget 'TotalSize' '400 B'
+    $count = Wait-Widget 'FileCount' '2'
+    Write-Output ("PASS published scan: {0}, {1} files" -f $size.Current.Name,$count.Current.Name)
+    Invoke-Widget 'NavPreview'
+    $preview = Wait-Widget 'SelectedSize' '0 B'
+    $empty = Wait-Widget 'PreviewEmpty'
+    if ([string]::IsNullOrEmpty($empty.Current.Name)) {throw 'Missing preview explanation'}
+    Write-Output 'PASS preview has no candidates outside known roots'
+    if (Compare-Object $before @(Get-SampleManifest)) {throw 'Changed fixture'}
+    Write-Output 'PASS original names, creation/write times and hashes unchanged'
+} finally {
+    try {
+        if ($process -and !$process.HasExited) {
+            $null = $process.CloseMainWindow()
+            if (!$process.WaitForExit(10000)) { throw 'Test window still open' }
+        }
+    } finally {
+        if ($aliasCreated) {
+            if (![TestDrive]::DefineDosDevice(15,$letter,$mapping) -or [TestDrive]::Target($letter) -eq $mapping) { throw 'Could not release test drive' }
+            Write-Output "PASS released temporary $letter mapping"
+        }
+    }
+}
