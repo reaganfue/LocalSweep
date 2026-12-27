@@ -102,7 +102,7 @@ public sealed class ScanComparison
     }
 
     internal static bool SameRule(Rule a, Rule b) =>
-        a.Root==b.Root && a.Category==b.Category && a.Reason==b.Reason &&
+        a.Root==b.Root && a.Category==b.Category && a.Reason==b.Reason && a.Impact==b.Impact &&
         (a.Extensions==null ? b.Extensions==null :
             b.Extensions!=null && a.Extensions.SequenceEqual(b.Extensions,StringComparer.OrdinalIgnoreCase));
 

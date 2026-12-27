@@ -95,6 +95,13 @@ public static class TestDrive {
     $empty = Wait-Widget 'PreviewEmpty'
     if ([string]::IsNullOrEmpty($empty.Current.Name)) {throw 'Missing preview explanation'}
     Write-Output 'PASS preview has no candidates outside known roots'
+    Invoke-Widget 'NavSimulation'
+    $null = Wait-Widget 'IncludedBytes' '0 B'
+    $trial = Wait-Widget 'RunSimulation'
+    if ($trial.Current.IsEnabled) {throw 'Simulation enabled with no selection'}
+    Invoke-Widget 'Deep'
+    $null = Wait-Widget 'DeepBytes' '0 B'
+    Write-Output 'PASS published simulation shows zero bytes and requires a selection'
     if (Compare-Object $before @(Get-SampleManifest)) {throw 'Changed fixture'}
     Write-Output 'PASS original names, creation/write times and hashes unchanged'
 } finally {

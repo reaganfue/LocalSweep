@@ -41,7 +41,8 @@ internal static class WindowChecks
             {
                 target ??= window;
                 target.UpdateLayout();
-                var image = new RenderTargetBitmap((int)target.ActualWidth, (int)target.ActualHeight, 96,96,PixelFormats.Pbgra32);
+                var client=target is MainWindow ? (FrameworkElement)target.Content : target;
+                var image = new RenderTargetBitmap((int)client.ActualWidth, (int)client.ActualHeight, 96,96,PixelFormats.Pbgra32);
                 image.Render(target);
                 var png = new PngBitmapEncoder();
                 png.Frames.Add(BitmapFrame.Create(image));
@@ -491,6 +492,7 @@ internal static class WindowChecks
                             "F4.1 single tick across second boundary "+(left==beforeSecond ? "forward" : "backward"));
                     }
                     precision.Close();
+                    await SimulationWindowChecks.Run(Require,Click,Save);
                     ok=true;
                 }
                 catch (Exception e) { Console.WriteLine("UI failure: " + e.Message); }
