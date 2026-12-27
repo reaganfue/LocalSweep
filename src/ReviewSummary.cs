@@ -7,6 +7,7 @@ public enum ReviewOrder { Largest, Smallest, Newest, Oldest }
 
 public sealed record ReviewEntry(CandidateRow Row, FileState State)
 {
+    public Finding? Observation { get; init; }
     // Put the immediate parent before the line is truncated. Full paths remain searchable and selectable.
     public string Location
     {
@@ -127,7 +128,7 @@ public sealed partial class ReviewModel
         {
             var entry = request.Entries[i];
             if (!ReferenceEquals(entry.Row.File,results[i].File) || results[i].State == FileState.Pending) return false;
-            entries[i] = entry with {State=results[i].State};
+            entries[i] = entry with {State=results[i].State,Observation=results[i]};
         }
         var complete = new ReviewSummary(entries,DateTime.UtcNow);
         if (token.IsCancellationRequested) return false;

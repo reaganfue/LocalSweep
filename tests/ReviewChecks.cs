@@ -44,6 +44,13 @@ internal static class ReviewChecks
         check("P2 batch returns matched bytes only for unchanged rows",
             model.TryComplete(pending,result,default) && model.CurrentReview is {Total:400,MatchedBytes:100,AttentionBytes:300,MatchedCount:1});
         page = model.CurrentReview;
+        var observed = result[0].Current;
+        check("F4.1 actual timestamps and size kept with finding",observed==first);
+        check("F4.1 review details retain that batch",
+            ReferenceEquals(page.Entries[0].Observation,result[0]));
+        check("F4.1 missing metadata is not zero",
+            Revalidator.Observe(first with {Path=Path.Combine(root,"missing.tmp")},root,now)
+                is {State:FileState.Missing,Current:null,Reason.Length:>0});
         check("P1 sort and status intersect",page.Filter("",order:ReviewOrder.Newest)[0].Row.File.Size==300
             && page.Filter("",order:ReviewOrder.Oldest)[0].Row.File.Size==100
             && page.Filter("sub",first.Rule.Category,FileState.Changed) is [{Row.File.Size:300}]

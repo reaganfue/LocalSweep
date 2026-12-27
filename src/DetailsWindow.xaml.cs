@@ -18,6 +18,14 @@ public partial class DetailsWindow : Window
             VerificationNote.Visibility = Visibility.Visible;
             VerificationText.Text = $"{entry.Status}  ·  {entry.Explanation}";
             Height = Math.Min(Height+65,SystemParameters.WorkArea.Height);
+            if (entry.Observation is { } observation)
+            {
+                OriginalValues.Visibility = Visibility.Collapsed;
+                ObservedValues.Visibility = Visibility.Visible;
+                ObservedValues.ShowValues(row.File,observation.Current,observation.Eligible,observation.Reason);
+                Width = Math.Min(700,SystemParameters.WorkArea.Width);
+                Height = Math.Min(718,SystemParameters.WorkArea.Height);
+            }
         }
     }
 

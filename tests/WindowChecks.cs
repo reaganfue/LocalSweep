@@ -73,6 +73,20 @@ internal static class WindowChecks
                 Require(!Find<FrameworkElement>("BusyPanel").IsVisible,"scan settled");
                 await Task.Delay(120);
             }
+            async Task CompareDialog(Button opener, Action<Window> inspect)
+            {
+                Click(opener);
+                Window? dialog=null;
+                for (int i=0;i<400 && dialog==null;i++)
+                {
+                    await Task.Delay(25);
+                    dialog=window.OwnedWindows.Cast<Window>().SingleOrDefault(w=>w.IsVisible);
+                }
+                if (dialog==null) throw new InvalidDataException("comparison dialog unavailable");
+                try { dialog.UpdateLayout(); inspect(dialog); }
+                finally { if (dialog.IsVisible) dialog.Close(); }
+                await Wait();
+            }
             window.Loaded += async (_,_) =>
             {
                 try
@@ -81,6 +95,7 @@ internal static class WindowChecks
                     var input = Find<TextBox>("Target");
                     var scan = Find<Button>("StartScan");
                     Save("overview");
+                    Require(window.FindName("CompareScan") is Button {IsEnabled:false},"F4.2 no comparison without a scan");
                     input.Text = root;
                     Click(scan);
                     await Wait();
@@ -275,6 +290,13 @@ internal static class WindowChecks
                         Click((Button)w.FindName("RestorePath"));
                     });
                     Require(total.Text=="100 B" && selected.Items.Count==1,"restored item stays unchecked on review");
+                    await CompareDialog(Find<Button>("CompareReview"),w=>
+                    {
+                        Require(((TextBlock)w.FindName("NextSize")).Text=="400 B" &&
+                            ((TextBlock)w.FindName("KeepSize")).Text=="100 B","F4.2 real analyzer and folder exclusion");
+                        Click((Button)w.FindName("KeepMatches"));
+                    });
+                    Require(total.Text=="100 B" && selected.Items.Count==1,"F4.3 exclusions and one original selection survive");
                     Click(Find<Button>("NavHome"));
                     input.Text = folder;
                     Click(scan);
@@ -340,10 +362,135 @@ internal static class WindowChecks
                     Require(flagged.Items.Count==1 && flagged.Items[0] is ReviewEntry {Row.Name:"changed.tmp",State:FileState.Changed},
                         "changed filter returns only changed path");
                     Require(original.SequenceEqual(Fixture()),"recheck leaves external edit and unchanged file intact");
+                    flagged.UpdateLayout();
+                    Dialog(Visuals<Button>(flagged).First(b=>b.Name=="ReviewDetails"),w=>
+                    {
+                        w.UpdateLayout();
+                        var labels=Visuals<TextBlock>(w).Select(t=>t.Text).ToArray();
+                        Require(labels.Contains("本次核對") && labels.Contains("不符合") &&
+                            labels.Contains(File.GetLastWriteTime(changed).ToString("yyyy/MM/dd HH:mm:ss")),
+                            "F4.1 updated timestamp and eligibility in details");
+                        Save("changeDetails",w);
+                    });
+                    var rescan=Find<Button>("CompareReview");
+                    Require(rescan.IsVisible && rescan.IsEnabled,"F4.2 comparison available on review");
+                    // Added after the original scan and only inside the isolated, freshly generated fixture.
+                    foreach (var name in new[]{"cache.tmp","export.tmp"})
+                    {
+                        var extra=Path.Combine(changeRoot,name);
+                        File.WriteAllBytes(extra,new byte[name=="cache.tmp" ? 50 : 30]);
+                        File.SetCreationTimeUtc(extra,DateTime.UtcNow.AddDays(-11));
+                        File.SetLastWriteTimeUtc(extra,DateTime.UtcNow.AddDays(-10));
+                    }
+                    var beforeCompare=Fixture();
+                    Click(rescan);
+                    Click(Find<Button>("CancelScan"));
+                    await Wait();
+                    Require(Find<TextBlock>("ReviewSize").Text=="400 B" && Find<TextBlock>("MatchedSize").Text=="100 B"
+                        && Find<TextBlock>("ReviewStatus").Text.Contains("取消"),"F4.4 cancel scan preserves verified selection");
+                    await CompareDialog(rescan,w=>
+                    {
+                        var diff=(ListBox)w.FindName("Differences");
+                        Require(diff.Items.Count==4 && ((TextBlock)w.FindName("PreviousSize")).Text=="400 B" &&
+                            ((TextBlock)w.FindName("NextSize")).Text=="180 B" && ((TextBlock)w.FindName("KeepSize")).Text=="100 B",
+                            "F4.2 all candidates despite active filter and failed disk report");
+                        Require(Visuals<TextBlock>(w).Any(t=>t.Text=="不再符合") &&
+                            Visuals<TextBlock>(w).Any(t=>t.Text=="新增候選"),"F4.2 distinguish recent from added");
+                        Require(w.FindName("Breakdown") is TextBlock {IsVisible:true} breakdown &&
+                            breakdown.Text.Contains("80 B") && breakdown.Text.Contains("300 B"),"F4.2 show added and removed candidate bytes directly");
+                        Save("comparison",w);
+                        ((CheckBox)w.FindName("ChosenOnly")).IsChecked=true;
+                        Require(diff.Items.Count==2,"F4.2 filter original selections");
+                        ((ComboBox)w.FindName("ChangeFilter")).SelectedIndex=1;
+                        Require(diff.Items.Count==0,"F4.2 added cannot be an old selection");
+                        ((ComboBox)w.FindName("ChangeFilter")).SelectedIndex=0;
+                        w.Width=w.MinWidth;
+                        w.Height=w.MinHeight;
+                        w.UpdateLayout();
+                        Save("comparisonCompact",w);
+                        Click((Button)w.FindName("CancelComparison"));
+                    });
+                    Require(Find<TextBlock>("ReviewSize").Text=="400 B" && flagged.Items.Count==1 &&
+                            Find<TextBlock>("MatchedSize").Text=="100 B","F4.4 dismiss preserves original filters and results");
+                    await CompareDialog(rescan,w=>Click((Button)w.FindName("KeepMatches")));
+                    Require(Find<TextBlock>("ReviewSize").Text=="100 B" && Find<TextBlock>("MatchedSize").Text=="—" &&
+                        flagged.Items is [ReviewEntry {Row.Name:"stable.tmp",State:FileState.Pending}],
+                        "F4.3 keep only unchanged and reset filters and verification");
+                    Click(Find<Button>("NavPreview"));
+                    Require(Find<ListBox>("PreviewList").Items.Count==3 && Find<TextBlock>("SelectedSize").Text=="100 B",
+                        "F4.3 preview sees replacement and preserved check");
+                    Save("preview4");
+                    await CompareDialog(Find<Button>("CompareScan"),w=>Click((Button)w.FindName("SelectAgain")));
+                    Require(Find<TextBlock>("SelectedSize").Text=="0 B" && Find<ListBox>("PreviewList").Items.Count==3,
+                        "F4.3 starting over clears checks without losing candidates");
+                    Require(beforeCompare.SequenceEqual(Fixture()),"F4.4 rescan keeps all four files names contents and timestamps");
+                    await CompareDialog(Find<Button>("CompareScan"),w=>
+                    {
+                        Require(!((Button)w.FindName("KeepMatches")).IsEnabled &&
+                            ((Button)w.FindName("SelectAgain")).IsEnabled,"F4.3 can compare even with no selection");
+                        Click((Button)w.FindName("CancelComparison"));
+                    });
+                    Click(Find<Button>("SelectVisible"));
+                    Click(Find<Button>("GoReview"));
+                    await CompareDialog(rescan,w=>
+                    {
+                        // Simulate an edit by another program during the confirmation dialog.
+                        File.SetLastWriteTimeUtc(stable,DateTime.UtcNow.AddDays(-2));
+                        Click((Button)w.FindName("KeepMatches"));
+                    });
+                    Require(Find<TextBlock>("ReviewSize").Text=="80 B" &&
+                        Find<TextBlock>("ReviewStatus").Text.Contains("未保留"),"F4.3 edit while waiting prevents stale restore");
                     Click(Find<Button>("VerifyAll"));
                     window.Close();
                     for(int i=0;i<200 && window.IsVisible;i++) await Task.Delay(20);
                     Require(!window.IsVisible,"close during verification cancels and exits");
+                    window=new MainWindow(scanner);
+                    window.Show();
+                    Find<TextBox>("Target").Text=cache;
+                    Click(Find<Button>("StartScan"));
+                    await Wait();
+                    Click(Find<Button>("CompareScan"));
+                    window.Close();
+                    for(int i=0;i<200 && window.IsVisible;i++) await Task.Delay(20);
+                    Require(!window.IsVisible,"F4.4 close during comparison cancels and exits");
+                    var none=new Preview([],0);
+                    var state=new ReviewModel();
+                    state.Reset(none);
+                    var partial=ScanComparison.Compare(state.Capture(cache,none),new Preview([],1) { ReadErrors=1 },default);
+                    var warning=new ComparisonWindow(partial,false);
+                    warning.Show();
+                    warning.UpdateLayout();
+                    Require(!((Button)warning.FindName("KeepMatches")).IsEnabled &&
+                        !((Button)warning.FindName("SelectAgain")).IsEnabled &&
+                        ((TextBlock)warning.FindName("Coverage")).Text.Contains("讀取失敗 1"),
+                        "F4.4 incomplete scan disables both apply buttons and explains why");
+                    warning.Close();
+                    var fixture=new Candidate(stable,100,File.GetLastWriteTimeUtc(stable),new Rule(changeRoot,"測試暫存","時間"))
+                        { Created=File.GetCreationTimeUtc(stable) };
+                    var one=new Preview([fixture],0);
+                    state.Reset(one);
+                    var tick=new Preview([fixture with {Modified=fixture.Modified.AddTicks(1)}],0);
+                    var precision=new ComparisonWindow(ScanComparison.Compare(state.Capture(changeRoot,one),tick,default),false);
+                    precision.Show();
+                    precision.UpdateLayout();
+                    var fields=Visuals<TextBlock>(precision).Select(t=>t.Text).ToArray();
+                    Require(fields.Contains(fixture.Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss.fffffff zzz")) &&
+                        fields.Contains(tick.Items[0].Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss.fffffff zzz")),
+                        "F4.1 subsecond difference visible in both columns");
+                    var boundary=new DateTime(2024,6,12,12,0,1,DateTimeKind.Utc);
+                    var beforeSecond=fixture with {Modified=boundary.AddTicks(-1)};
+                    var onSecond=fixture with {Modified=boundary};
+                    var table=(AttributeTable)precision.FindName("Values");
+                    foreach (var (left,right) in new[]{(beforeSecond,onSecond),(onSecond,beforeSecond)})
+                    {
+                        table.ShowValues(left,right,true,"");
+                        precision.UpdateLayout();
+                        var values=Visuals<TextBlock>(table).Select(t=>t.Text).ToArray();
+                        Require(values.Contains(left.Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss.fffffff zzz")) &&
+                            values.Contains(right.Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss.fffffff zzz")),
+                            "F4.1 single tick across second boundary "+(left==beforeSecond ? "forward" : "backward"));
+                    }
+                    precision.Close();
                     ok=true;
                 }
                 catch (Exception e) { Console.WriteLine("UI failure: " + e.Message); }

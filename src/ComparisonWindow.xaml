@@ -1,0 +1,120 @@
+<Window x:Class="LocalSweep.ComparisonWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:LocalSweep"
+    Title="重新掃描並比較" Width="1070" Height="752" MinWidth="876" MinHeight="620"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="zh-TW"
+    FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="14" Foreground="#182A46" Background="#F4F7FC"
+    TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Theme.xaml"/></ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Amount" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="Bold"/>
+                <Setter Property="FontSize" Value="23"/>
+                <Setter Property="Margin" Value="0,3,0,0"/>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <DockPanel Margin="22,16">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,13">
+            <Border DockPanel.Dock="Right" Background="#E1F5EF" CornerRadius="12" Padding="12,5" VerticalAlignment="Center" Margin="12,0,0,0">
+                <TextBlock Text="唯讀比較" Foreground="#007760" FontSize="13" FontWeight="SemiBold"/>
+            </Border>
+            <StackPanel>
+                <TextBlock Text="掃描差異" FontSize="23" FontWeight="Bold"/>
+                <TextBlock Name="ScopeText" Style="{StaticResource Caption}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DockPanel>
+        <UniformGrid DockPanel.Dock="Top" Rows="1" Columns="3">
+            <Border Style="{StaticResource Card}" Padding="14,10" Margin="0,0,5,0">
+                <StackPanel>
+                    <TextBlock Name="PreviousCount" Style="{StaticResource Caption}"/>
+                    <TextBlock Name="PreviousSize" Style="{StaticResource Amount}"/>
+                    <TextBlock Name="OriginalSelection" Style="{StaticResource Caption}" Margin="0,3,0,0"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Padding="14,10" Margin="5,0" Background="#EDF3FF" BorderBrush="#D7E5FF">
+                <StackPanel>
+                    <TextBlock Name="NextCount" Foreground="#214EBA" FontSize="13"/>
+                    <TextBlock Name="NextSize" Foreground="#1F55CD" Style="{StaticResource Amount}"/>
+                    <TextBlock Name="NetChange" Foreground="#214EBA" FontSize="13" Margin="0,3,0,0"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Padding="14,10" Margin="5,0,0,0">
+                <StackPanel>
+                    <TextBlock Name="KeepCount" Foreground="#007760" FontSize="13"/>
+                    <TextBlock Name="KeepSize" Foreground="#007760" Style="{StaticResource Amount}"/>
+                    <TextBlock Name="LostSelection" Style="{StaticResource Caption}" Margin="0,3,0,0"/>
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+        <TextBlock Name="Breakdown" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="#334D70" FontSize="13" Margin="3,11,0,0"/>
+        <TextBlock Name="Coverage" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="#98510B" FontSize="13" Margin="3,6,0,0"/>
+        <DockPanel DockPanel.Dock="Bottom" Margin="1,14,0,0">
+            <Button Name="KeepMatches" Content="保留相符項目" Click="ApplyClick" Style="{StaticResource Main}" DockPanel.Dock="Right"
+                    ToolTipService.ShowOnDisabled="True" VerticalAlignment="Center" Padding="15,9"/>
+            <Button Name="SelectAgain" Content="全部重新選擇" Click="ApplyClick" Style="{StaticResource Outline}" DockPanel.Dock="Right"
+                    Margin="4,0,9,0" VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True"/>
+            <Button Name="CancelComparison" Content="取消" IsCancel="True" DockPanel.Dock="Right" Margin="6,0,3,0" VerticalAlignment="Center"/>
+            <TextBlock Name="ActionHint" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+        </DockPanel>
+        <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*" MinWidth="404"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}" Padding="13,12">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+                        <CheckBox Name="ChosenOnly" DockPanel.Dock="Right" Content="只看原勾選" VerticalAlignment="Center"
+                                  Margin="9,0,1,0" Checked="FilterChanged" Unchecked="FilterChanged" FontSize="13"/>
+                        <ComboBox Name="ChangeFilter" SelectionChanged="FilterChanged" Height="33" VerticalContentAlignment="Center"
+                                  AutomationProperties.Name="差異類別、筆數與容量" FontSize="13" Padding="7,3"/>
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Name="ListSummary" Style="{StaticResource Caption}" Margin="1,8,0,0"
+                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <Grid>
+                        <ListBox Name="Differences" SelectionChanged="SelectDifference" AutomationProperties.Name="候選差異">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="8,10">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="87"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">
+                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding File.Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                                            <TextBlock Margin="0,3,0,0" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis">
+                                                <Run Text="{Binding File.Rule.Category,Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding SelectionText,Mode=OneWay}" Foreground="#235DD1"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="13" HorizontalAlignment="Right" Margin="0,0,5,0"/>
+                                        <Border Grid.Column="2" CornerRadius="7" HorizontalAlignment="Right" Padding="8,4" VerticalAlignment="Center"
+                                                Background="{Binding Tint}">
+                                            <TextBlock Text="{Binding Label}" FontSize="13" Foreground="{Binding Ink}" FontWeight="SemiBold"/>
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock Name="NoChanges" HorizontalAlignment="Center" Style="{StaticResource Caption}" Text="沒有符合此條件的項目。"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,13">
+                <Grid>
+                    <TextBlock Name="NoDetails" Style="{StaticResource Caption}" HorizontalAlignment="Center" Text="選取左側項目查看前後差異。"/>
+                    <ScrollViewer Name="SelectedDetail" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <DockPanel>
+                                <TextBlock Name="DetailState" DockPanel.Dock="Right" FontWeight="SemiBold" Margin="8,0,0,0"/>
+                                <TextBlock Name="DetailName" Style="{StaticResource Headline}" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <TextBox Name="DetailPath" IsReadOnly="True" IsReadOnlyCaretVisible="True" TextWrapping="Wrap" Padding="0"
+                                     Foreground="#536783" BorderThickness="0" Background="Transparent" Margin="0,6,0,14" FontSize="13"
+                                     AutomationProperties.Name="完整路徑" VerticalScrollBarVisibility="Auto" MaxHeight="62"/>
+                            <local:AttributeTable x:Name="Values"/>
+                            <Border Background="#F1F5FD" CornerRadius="9" Padding="11,9" Margin="0,13,0,0">
+                                <TextBlock Name="Decision" Foreground="#254D97" FontSize="13" TextWrapping="Wrap"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>
