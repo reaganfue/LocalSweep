@@ -4,6 +4,8 @@ namespace LocalSweep;
 
 public sealed partial class Scanner
 {
+    private const FileAttributes Skip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System;
+
     public static bool Old(DateTime created, DateTime modified, DateTime now)
     {
         DateTime end = now.AddDays(-7);
@@ -18,7 +20,7 @@ public sealed partial class Scanner
             path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase);
     }
 
-    private static Rule[] StandardRules()
+    public static Rule[] StandardRules()
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(local)) throw new IOException();
@@ -27,7 +29,13 @@ public sealed partial class Scanner
             new(Path.Combine(local,"CrashDumps"),"錯誤傾印","應用程式當機時產生，可能仍有診斷用途。",[".dmp"]),
             new(Path.Combine(local,"D3DSCache"),"DirectX 快取","著色器快取，之後可能需要重新編譯。"),
             new(Path.Combine(local,@"Google\Chrome\User Data\Default\Cache\Cache_Data"),"Chrome 快取","預設設定檔的網頁快取，之後可能需要重新下載。"),
-            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),"Edge 快取","預設設定檔的網頁快取，之後可能需要重新下載。")
+            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),"Edge 快取","預設設定檔的網頁快取，之後可能需要重新下載。"),
+            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Code Cache\js"),"Chrome 程式碼快取","Chrome 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。"),
+            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Code Cache\js"),"Edge 程式碼快取","Edge 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。"),
+            new(Path.Combine(local,@"npm-cache\_logs"),"npm 日誌","npm 操作記錄，排查套件安裝錯誤時可能需要保留。",[".log"]),
+            new(Path.Combine(local,@"pip\Cache\http-v2"),"pip 下載快取","pip 的 HTTP 回應快取，離線安裝時可能需要保留。"),
+            new(Path.Combine(local,@"pip\Cache\wheels"),"pip 套件快取","已建置的 Python 套件，下次安裝時可能需要重新建置。",[".whl"]),
+            new(Path.Combine(local,@"NuGet\v3-cache"),"NuGet 快取","NuGet 的套件來源快取，下次還原套件時可能需要連線。",[".dat"])
         ];
     }
 
@@ -43,11 +51,11 @@ public sealed partial class Scanner
             if (start == null) continue;
             try
             {
-                // Reject linked ancestors before enumerating a known cache location.
+                // Only links block ancestors above the rule root. A drive root may itself be marked System.
                 var chain = new Stack<DirectoryInfo>();
                 for (DirectoryInfo? d = new(start); d != null; d = d.Parent) chain.Push(d);
                 foreach (var folder in chain)
-                    if (File.GetAttributes(folder.FullName).HasFlag(FileAttributes.ReparsePoint))
+                    if ((File.GetAttributes(folder.FullName) & (Within(folder.FullName,rule.Root) ? Skip : FileAttributes.ReparsePoint)) != 0)
                         throw new IOException();
             }
             catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { continue; }
@@ -60,16 +68,16 @@ public sealed partial class Scanner
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    if (File.GetAttributes(dir.FullName).HasFlag(FileAttributes.ReparsePoint)) { skipped++; continue; }
+                    if ((File.GetAttributes(dir.FullName) & Skip) != 0) { skipped++; continue; }
                     foreach (var entry in dir.EnumerateFileSystemInfos())
                     {
                         token.ThrowIfCancellationRequested();
-                        if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System)) != 0)
+                        if ((entry.Attributes & Skip) != 0)
                         { skipped++; continue; }
                         if (entry is DirectoryInfo child) { todo.Push(child); continue; }
                         if (entry is FileInfo file && Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now)
                             && (rule.Extensions == null || rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase)))
-                            items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule));
+                            items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule) { Created = file.CreationTimeUtc });
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; }

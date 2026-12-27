@@ -32,7 +32,10 @@ public record Usage(string Path, long Size, bool IsDir, string Status, long Tota
 }
 public record Report(string Root, long Size, long Count, string Status, Usage[] Items, Usage[] Large);
 public record Rule(string Root, string Category, string Reason, string[]? Extensions = null);
-public record Candidate(string Path, long Size, DateTime Modified, Rule Rule);
+public record Candidate(string Path, long Size, DateTime Modified, Rule Rule)
+{
+    public DateTime Created { get; init; }
+}
 public record Preview(Candidate[] Items, int Skipped);
 public record Batch(Report? Disk, Preview? Preview, string? DiskError, string? PreviewError);
 
@@ -41,6 +44,7 @@ public sealed class Selection
     private readonly Dictionary<string, long> chosen = new(StringComparer.Ordinal);
     public long Bytes { get; private set; }
     public int Count => chosen.Count;
+    public bool Contains(Candidate file) => chosen.ContainsKey(file.Path);
     public void Set(Candidate file, bool selected)
     {
         if (selected && chosen.TryAdd(file.Path, file.Size)) Bytes += file.Size;

@@ -1,0 +1,24 @@
+using System.Windows;
+
+namespace LocalSweep;
+
+public partial class DetailsWindow : Window
+{
+    private readonly ReviewModel review;
+    private readonly CandidateRow row;
+
+    public DetailsWindow(ReviewModel review, CandidateRow row)
+    {
+        this.review = review;
+        this.row = row;
+        InitializeComponent();
+        DataContext = row;
+    }
+
+    private void ExcludeClick(object sender, RoutedEventArgs e)
+    {
+        var error = review.Exclude(sender == ExcludeFile ? row.File.Path : row.Parent);
+        if (error == null) DialogResult = true;
+        else Feedback.Text = error;
+    }
+}

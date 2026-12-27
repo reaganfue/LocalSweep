@@ -204,8 +204,7 @@ public partial class MainWindow : Window
             Target.ScrollToEnd();
             result = batch;
             review.Reset(batch.Preview);
-            Categories.ItemsSource = new[]{"全部分類"}.Concat(review.Rows.Select(r=>r.File.Rule.Category).Distinct()).ToArray();
-            Categories.SelectedIndex = 0;
+            RefreshCategories();
             var notes = new List<string>();
             if (batch.DiskError != null) notes.Add(batch.DiskError);
             if (batch.PreviewError != null) notes.Add(batch.PreviewError);
@@ -275,10 +274,35 @@ public partial class MainWindow : Window
     {
         ItemHint.Text = UsageList.SelectedItem is Usage row ? row.Path :
             large ? "顯示引擎篩選的大型檔案。選取可查看完整路徑。" :
-            "占比以本次掃描為準。系統保留區、排除項目和硬連結可能造成容量差異。";
+            "占比以本次掃描為準。清理預覽的排除清單不影響磁碟占用。";
         ItemHint.TextTrimming = TextTrimming.CharacterEllipsis;
         ItemHint.TextWrapping = TextWrapping.NoWrap;
         ItemHint.ToolTip = ItemHint.Text;
+    }
+
+    private void RefreshCategories()
+    {
+        string? category = Categories.SelectedItem as string;
+        var names = new[]{"全部分類"}.Concat(review.Rows.Select(r=>r.File.Rule.Category).Distinct()).ToArray();
+        Categories.ItemsSource = names;
+        Categories.SelectedIndex = Math.Max(0,Array.IndexOf(names,category));
+        CandidateSize.Text = result?.Preview == null ? "—" : Units.Format(review.Total);
+        // WPF can preserve the category without raising SelectionChanged after an exclusion.
+        if (current==Page.Preview && active==null) ShowPreview();
+    }
+
+    private void DetailsClick(object sender,RoutedEventArgs e)
+    {
+        if (OwnedWindows.Count != 0 || sender is not Button { DataContext: CandidateRow row }) return;
+        if (new DetailsWindow(review,row) { Owner=this }.ShowDialog()==true)
+            RefreshCategories();
+    }
+
+    private void ManageClick(object sender,RoutedEventArgs e)
+    {
+        if (OwnedWindows.Count != 0) return;
+        new ExclusionsWindow(review) { Owner=this }.ShowDialog();
+        RefreshCategories();
     }
 
     private void ShowPreview()
@@ -288,10 +312,14 @@ public partial class MainWindow : Window
         PreviewList.ItemsSource = filtered;
         PreviewEmpty.Visibility = VisibleIf(filtered.Length==0);
         PreviewEmpty.Text = result == null ? "選擇路徑後按「開始掃描」，即可預覽候選項目。" :
-            result.Preview == null ? "目前無法取得預覽。" : "這個範圍內沒有符合規則的候選檔案。";
-        PreviewNote.Text = "檢查目前使用者的 Temp 暫存與日誌、錯誤傾印、DirectX、Chrome 和 Edge 預設快取。";
+            result.Preview == null ? "目前無法取得預覽。" :
+            review.Hidden > 0 ? "所有候選都已排除。可在「排除清單」解除。" : "這個範圍內沒有符合規則的候選檔案。";
+        ManageExclusions.Content = $"排除清單 ({review.ExcludedPaths.Length:N0})";
+        PreviewNote.Text = result?.Preview == null
+            ? "檢查暫存、錯誤傾印、DirectX、Chrome、Edge、npm、pip 與 NuGet。可先設定排除清單。"
+            : $"此分類 {filtered.Length:N0} 個  ·  {Units.Format(filtered.Sum(r=>r.File.Size))}     全部分類已排除 {review.Hidden:N0} 個  ·  關閉程式即清空排除清單";
         SelectVisible.IsEnabled = ClearSelected.IsEnabled = filtered.Length > 0;
-        Categories.IsEnabled = filtered.Length > 0;
+        Categories.IsEnabled = review.Rows.Length > 0;
     }
     private void FilterPreview(object sender,SelectionChangedEventArgs e)
     {
