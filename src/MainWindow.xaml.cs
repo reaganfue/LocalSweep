@@ -12,7 +12,7 @@ namespace LocalSweep;
 
 public partial class MainWindow : Window
 {
-    private enum Page { Home, Analysis, Preview }
+    private enum Page { Home, Analysis, Preview, Review }
     private readonly Scanner scanner;
     private readonly ReviewModel review = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -104,13 +104,15 @@ public partial class MainWindow : Window
         chosenRoot = null;
         large = false;
         review.Reset(null);
+        ResetReview();
         UsageList.ItemsSource = null;
         PreviewList.ItemsSource = null;
         Categories.ItemsSource = null;
     }
 
     private void Navigate(object sender,RoutedEventArgs e) =>
-        ShowPage(sender == NavHome ? Page.Home : sender == NavAnalysis ? Page.Analysis : Page.Preview);
+        ShowPage(sender == NavHome ? Page.Home : sender == NavAnalysis ? Page.Analysis :
+            sender == NavReview || sender == GoReview ? Page.Review : Page.Preview);
 
     private static Visibility VisibleIf(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
 
@@ -118,27 +120,32 @@ public partial class MainWindow : Window
     {
         current = page;
         bool busy = active != null;
-        foreach (var nav in new[]{NavHome,NavAnalysis,NavPreview}) nav.Tag = null;
-        (page == Page.Home ? NavHome : page == Page.Analysis ? NavAnalysis : NavPreview).Tag = "active";
-        Heading.Text = page switch { Page.Home => "磁碟概覽", Page.Analysis => "空間分析", _ => "清理預覽" };
+        foreach (var nav in new[]{NavHome,NavAnalysis,NavPreview,NavReview}) nav.Tag = null;
+        var tab = page switch { Page.Home => NavHome, Page.Analysis => NavAnalysis, Page.Preview => NavPreview, _ => NavReview };
+        tab.Tag = "active";
+        Heading.Text = page switch { Page.Home => "磁碟概覽", Page.Analysis => "空間分析", Page.Review => "清理複核", _ => "清理預覽" };
         Subtitle.Text = page switch
         {
             Page.Home => "選擇要分析的磁碟或資料夾，查看空間占用情形。",
             Page.Analysis => "依占用空間排序。雙擊資料夾可掃描下一層。",
+            Page.Review => "核對全部勾選項目的檔案屬性。容量依掃描時的大小試算，不會刪除檔案。",
             _ => "限指定範圍內的已知暫存與快取，建立及最後修改都須超過 7 天。"
         };
         Home.Visibility = VisibleIf(!busy && page == Page.Home);
         Analysis.Visibility = VisibleIf(!busy && page == Page.Analysis);
         PreviewPanel.Visibility = VisibleIf(!busy && page == Page.Preview);
+        ReviewPanel.Visibility = VisibleIf(!busy && page == Page.Review);
+        Toolbar.Visibility = VisibleIf(page != Page.Review);
         BusyPanel.Visibility = VisibleIf(busy);
         Navigation.IsEnabled = Toolbar.IsEnabled = !busy;
         StartScan.IsEnabled = !string.IsNullOrWhiteSpace(Target.Text);
         ScanLabel.Text = result == null ? "開始掃描" : "重新掃描";
         Up.Visibility = VisibleIf(page != Page.Home && chosenRoot != null && Directory.GetParent(chosenRoot) != null);
         NoticeText.Text = busy ? null : message;
-        Notice.Visibility = VisibleIf(!string.IsNullOrEmpty(NoticeText.Text));
+        Notice.Visibility = VisibleIf(page != Page.Review && !string.IsNullOrEmpty(NoticeText.Text));
         if (!busy && page == Page.Analysis) ShowAnalysis();
         if (!busy && page == Page.Preview) ShowPreview();
+        if (!busy && page == Page.Review) ShowReview();
     }
 
     private void PickFolder(object sender,RoutedEventArgs e)
@@ -173,7 +180,11 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter && UsageList.SelectedItem is Usage { IsDir:true } row) { e.Handled=true; Start(row.Path); }
     }
 
-    private void UpdateTime() => BusyTime.Text = $"正在讀取目錄與檔案大小   ·   已耗時 {(int)elapsed.Elapsed.TotalSeconds:N0} 秒";
+    private void UpdateTime()
+    {
+        string action = checking ? $"已核對 {BusyProgress.Value:N0} / {BusyProgress.Maximum:N0} 個檔案" : "正在讀取目錄與檔案大小";
+        BusyTime.Text = $"{action}   ·   已耗時 {(int)elapsed.Elapsed.TotalSeconds:N0} 秒";
+    }
 
     private async void Start(string? path = null)
     {
@@ -188,6 +199,8 @@ public partial class MainWindow : Window
         active = request;
         message = null;
         BusyTitle.Text = "正在分析空間與清理候選";
+        BusyProgress.IsIndeterminate = true;
+        CancelScan.Content = "取消掃描";
         CancelScan.IsEnabled = true;
         elapsed.Restart();
         UpdateTime();
@@ -236,7 +249,7 @@ public partial class MainWindow : Window
     private void CancelClick(object sender,RoutedEventArgs e)
     {
         CancelScan.IsEnabled = false;
-        BusyTitle.Text = "正在停止掃描…";
+        BusyTitle.Text = checking ? "正在停止核對…" : "正在停止掃描…";
         active?.Cancel();
     }
     private void OnClosing(object? sender,CancelEventArgs e)
@@ -289,18 +302,21 @@ public partial class MainWindow : Window
         CandidateSize.Text = result?.Preview == null ? "—" : Units.Format(review.Total);
         // WPF can preserve the category without raising SelectionChanged after an exclusion.
         if (current==Page.Preview && active==null) ShowPreview();
+        if (current==Page.Review && active==null) ShowReview();
     }
 
     private void DetailsClick(object sender,RoutedEventArgs e)
     {
-        if (OwnedWindows.Count != 0 || sender is not Button { DataContext: CandidateRow row }) return;
-        if (new DetailsWindow(review,row) { Owner=this }.ShowDialog()==true)
+        if (OwnedWindows.Count != 0 || active != null || sender is not Button button) return;
+        var row = button.DataContext is ReviewEntry entry ? entry.Row : button.DataContext as CandidateRow;
+        if (row == null) return;
+        if (new DetailsWindow(review,row,button.DataContext as ReviewEntry) { Owner=this }.ShowDialog()==true)
             RefreshCategories();
     }
 
     private void ManageClick(object sender,RoutedEventArgs e)
     {
-        if (OwnedWindows.Count != 0) return;
+        if (OwnedWindows.Count != 0 || active != null) return;
         new ExclusionsWindow(review) { Owner=this }.ShowDialog();
         RefreshCategories();
     }

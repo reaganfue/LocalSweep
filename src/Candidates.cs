@@ -4,7 +4,7 @@ namespace LocalSweep;
 
 public sealed partial class Scanner
 {
-    private const FileAttributes Skip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System;
+    internal const FileAttributes Skip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System;
 
     public static bool Old(DateTime created, DateTime modified, DateTime now)
     {
@@ -13,7 +13,7 @@ public sealed partial class Scanner
             && created < end && modified < end;
     }
 
-    private static bool Within(string path, string parent)
+    internal static bool Within(string path, string parent)
     {
         var prefix = Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar;
         return path.Equals(parent, StringComparison.OrdinalIgnoreCase) ||
@@ -39,6 +39,22 @@ public sealed partial class Scanner
         ];
     }
 
+    internal static bool AllowedExtension(FileInfo file, Rule rule) =>
+        rule.Extensions == null || rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase);
+
+    internal static bool AllowedAncestors(string directory, Rule rule)
+    {
+        // Inspect from the drive down. A drive root may itself be marked System.
+        var chain = new Stack<DirectoryInfo>();
+        for (DirectoryInfo? d = new(directory); d != null; d = d.Parent) chain.Push(d);
+        foreach (var folder in chain)
+        {
+            var mask = Within(folder.FullName,rule.Root) ? Skip : FileAttributes.ReparsePoint;
+            if ((File.GetAttributes(folder.FullName) & mask) != 0) return false;
+        }
+        return true;
+    }
+
     private static Preview FindCandidates(string scope, Rule[] targets, CancellationToken token)
     {
         DateTime now = DateTime.UtcNow;
@@ -51,12 +67,7 @@ public sealed partial class Scanner
             if (start == null) continue;
             try
             {
-                // Only links block ancestors above the rule root. A drive root may itself be marked System.
-                var chain = new Stack<DirectoryInfo>();
-                for (DirectoryInfo? d = new(start); d != null; d = d.Parent) chain.Push(d);
-                foreach (var folder in chain)
-                    if ((File.GetAttributes(folder.FullName) & (Within(folder.FullName,rule.Root) ? Skip : FileAttributes.ReparsePoint)) != 0)
-                        throw new IOException();
+                if (!AllowedAncestors(start,rule)) { skipped++; continue; }
             }
             catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { continue; }
             catch (Exception e) when (e is UnauthorizedAccessException or IOException) { skipped++; continue; }
@@ -76,7 +87,7 @@ public sealed partial class Scanner
                         { skipped++; continue; }
                         if (entry is DirectoryInfo child) { todo.Push(child); continue; }
                         if (entry is FileInfo file && Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now)
-                            && (rule.Extensions == null || rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase)))
+                            && AllowedExtension(file,rule))
                             items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule) { Created = file.CreationTimeUtc });
                     }
                 }

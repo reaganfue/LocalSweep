@@ -29,7 +29,7 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.2" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v0.3" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
@@ -48,6 +48,12 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D5;" FontSize="18" Width="32"/>
                             <TextBlock Text="清理預覽"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavReview" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理複核">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D9;" FontSize="18" Width="32"/>
+                            <TextBlock Text="清理複核"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -296,6 +302,8 @@
                 </Border>
                 <Border Style="{StaticResource Card}" Grid.Row="1" Margin="0,14,0,0" Padding="18,14" Background="#EAF1FF" BorderBrush="#D6E4FF">
                     <DockPanel>
+                        <Button Name="GoReview" Content="清理複核  →" Click="Navigate" Style="{StaticResource Main}" DockPanel.Dock="Right"
+                                VerticalAlignment="Center" Margin="14,0,0,0" ToolTip="查看所有分類的已勾選檔案"/>
                         <TextBlock Name="SelectedSize" DockPanel.Dock="Right" FontSize="22" FontWeight="Bold" Foreground="#1F55CD"/>
                         <StackPanel>
                             <TextBlock Name="SelectedCount" FontWeight="SemiBold"/>
@@ -304,12 +312,133 @@
                     </DockPanel>
                 </Border>
             </Grid>
+            <Grid Name="ReviewPanel" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource Card}" Padding="16,13" Margin="0,0,6,0" Background="#EAF1FF" BorderBrush="#D5E2FD">
+                        <StackPanel>
+                            <TextBlock Name="ReviewCount" Foreground="#2658BF" FontWeight="SemiBold"/>
+                            <TextBlock Name="ReviewSize" FontSize="25" FontWeight="Bold" Foreground="#1D4DC4" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Grid.Column="1" Padding="16,13" Margin="6,0" ToolTip="大小與建立、修改時間相符。不代表實際可釋放空間。">
+                        <StackPanel>
+                            <TextBlock Name="MatchedCount" Foreground="#05715F" FontWeight="SemiBold"/>
+                            <TextBlock Name="MatchedSize" Foreground="#05715F" FontSize="25" FontWeight="Bold" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Grid.Column="2" Padding="16,13" Margin="6,0,0,0" ToolTip="已變更、已不存在、已略過或無法確認的原始大小">
+                        <StackPanel>
+                            <TextBlock Name="AttentionCount" Foreground="#975206" FontWeight="SemiBold"/>
+                            <TextBlock Name="AttentionSize" Foreground="#975206" FontSize="25" FontWeight="Bold" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+                <Border Grid.Row="1" Style="{StaticResource Card}" Padding="14,12">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.15*"/><ColumnDefinition MinWidth="150" Width="1.04*"/>
+                                <ColumnDefinition Width="112"/><ColumnDefinition Width="116"/><ColumnDefinition Width="50"/>
+                            </Grid.ColumnDefinitions>
+                            <Border CornerRadius="8" Padding="9,0" BorderBrush="#C8D6E9" BorderThickness="1" Margin="0,0,8,0">
+                                <DockPanel>
+                                    <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE721;" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                                    <Grid>
+                                        <TextBlock Name="SearchHint" Text="檔名、路徑、分類" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                                        <TextBox Name="ReviewSearch" TextChanged="ReviewFilterChanged" BorderThickness="0" Background="Transparent"
+                                                 VerticalContentAlignment="Center" AutomationProperties.Name="搜尋檔名、路徑或分類" ToolTip="在全部勾選項目中搜尋檔名、路徑或分類"/>
+                                    </Grid>
+                                </DockPanel>
+                            </Border>
+                            <ComboBox Grid.Column="1" Name="ReviewCategory" VerticalContentAlignment="Center" Padding="7,5" Margin="0,0,8,0"
+                                      AutomationProperties.Name="依分類篩選及查看各分類合計" SelectionChanged="ReviewFilterChanged"
+                                      ToolTip="{Binding SelectedItem.Label,RelativeSource={RelativeSource Self}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Label}" FontSize="13" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <ComboBox Grid.Column="2" Name="ReviewState" VerticalContentAlignment="Center" Padding="7,5" Margin="0,0,8,0"
+                                      AutomationProperties.Name="依核對狀態篩選" SelectionChanged="ReviewFilterChanged" SelectedIndex="0">
+                                <ComboBoxItem Content="全部狀態"/><ComboBoxItem Content="資料相符"/>
+                                <ComboBoxItem Content="已變更"/><ComboBoxItem Content="已不存在"/>
+                                <ComboBoxItem Content="已略過"/><ComboBoxItem Content="無法確認"/>
+                            </ComboBox>
+                            <ComboBox Grid.Column="3" Name="ReviewSort" VerticalContentAlignment="Center" Padding="7,5" Margin="0,0,3,0"
+                                      AutomationProperties.Name="依掃描時的大小或修改時間排序" SelectionChanged="ReviewFilterChanged" SelectedIndex="0">
+                                <ComboBoxItem Content="大小 ↓"/><ComboBoxItem Content="大小 ↑"/>
+                                <ComboBoxItem Content="修改日 ↓"/><ComboBoxItem Content="修改日 ↑"/>
+                            </ComboBox>
+                            <Button Grid.Column="4" Name="ResetFilters" Content="重設" Click="ResetReviewFilters" Padding="4,4" Foreground="{StaticResource Blue}" ToolTip="清除搜尋、篩選與排序條件"/>
+                        </Grid>
+                        <DockPanel DockPanel.Dock="Bottom" Margin="3,7,0,0">
+                            <Button Name="ReviewExclusions" DockPanel.Dock="Right" Content="排除清單" Click="ManageClick" Foreground="{StaticResource Blue}" Padding="8,4" MinHeight="29"/>
+                            <TextBlock Name="ReviewSubtotal" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                        </DockPanel>
+                        <Grid>
+                            <ListBox Name="ReviewList" AutomationProperties.Name="已勾選檔案">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="6,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition/><ColumnDefinition Width="96"/>
+                                                <ColumnDefinition Width="104"/><ColumnDefinition Width="52"/><ColumnDefinition Width="78"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="{Binding Row.File.Path}">
+                                                <TextBlock Text="{Binding Row.Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding Location}" TextTrimming="CharacterEllipsis" Style="{StaticResource Caption}" Margin="0,3"/>
+                                                <TextBlock Text="{Binding Row.File.Rule.Category}" TextTrimming="CharacterEllipsis" Foreground="#245AC6" FontSize="12"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding Row.Volume}" TextAlignment="Right" FontWeight="SemiBold" ToolTip="{Binding Row.ExactSize}"/>
+                                                <TextBlock Text="{Binding Row.Date}" TextAlignment="Right" Margin="0,4,0,0" Style="{StaticResource Caption}" ToolTip="{Binding Row.ModifiedAt}"/>
+                                            </StackPanel>
+                                            <Border Name="StateBadge" Grid.Column="2" Padding="9,5" Background="#EDF1F7" CornerRadius="7"
+                                                    VerticalAlignment="Center" HorizontalAlignment="Center" ToolTip="{Binding Explanation}">
+                                                <TextBlock Name="StateLabel" Text="{Binding Status}" Foreground="#556781" FontWeight="SemiBold" FontSize="13"/>
+                                            </Border>
+                                            <Button Name="ReviewDetails" Grid.Column="3" Content="明細" Click="DetailsClick" Padding="4,5" VerticalAlignment="Center" Foreground="{StaticResource Blue}" ToolTip="查看掃描明細、排除檔案或所在資料夾"/>
+                                            <Button Name="UnselectItem" Grid.Column="4" Content="取消勾選" Click="UnselectClick" Padding="4,5" VerticalAlignment="Center" ToolTip="保留在清理預覽中，移出複核清單"/>
+                                        </Grid>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding State}" Value="Matched">
+                                                <Setter TargetName="StateBadge" Property="Background" Value="#E2F6EF"/>
+                                                <Setter TargetName="StateLabel" Property="Foreground" Value="#046B56"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="Changed">
+                                                <Setter TargetName="StateBadge" Property="Background" Value="#FFF1D9"/>
+                                                <Setter TargetName="StateLabel" Property="Foreground" Value="#8D4B00"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="Unknown">
+                                                <Setter TargetName="StateBadge" Property="Background" Value="#FCE6E6"/>
+                                                <Setter TargetName="StateLabel" Property="Foreground" Value="#A63538"/>
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Name="ReviewEmpty" Style="{StaticResource Caption}" TextAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,14,0,0" Padding="15,12">
+                    <DockPanel>
+                        <Button Name="VerifyAll" DockPanel.Dock="Right" Content="重新核對全部" Style="{StaticResource Main}" VerticalAlignment="Center"
+                                Click="VerifyClick" ToolTipService.ShowOnDisabled="True"/>
+                        <Button Name="BackToPreview" DockPanel.Dock="Right" Content="清理預覽" Click="Navigate" Margin="7,0" VerticalAlignment="Center"/>
+                        <TextBlock Name="ReviewStatus" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
             <Border Name="BusyPanel" Grid.Row="3" Style="{StaticResource Card}" Visibility="Collapsed">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420">
                     <TextBlock Text="&#xE9D2;" FontFamily="{StaticResource Symbols}" HorizontalAlignment="Center" FontSize="40" Foreground="{StaticResource Blue}"/>
                     <TextBlock Name="BusyTitle" Style="{StaticResource Headline}" Margin="0,20,0,7" HorizontalAlignment="Center"/>
                     <TextBlock Name="BusyTime" Style="{StaticResource Caption}" HorizontalAlignment="Center"/>
-                    <ProgressBar Height="5" Margin="14,22,14,24" IsIndeterminate="True" Foreground="{StaticResource Blue}"/>
+                    <ProgressBar Name="BusyProgress" Height="5" Margin="14,22,14,24" IsIndeterminate="True" Foreground="{StaticResource Blue}"/>
                     <Button Name="CancelScan" Content="取消掃描" Style="{StaticResource Outline}" HorizontalAlignment="Center" Click="CancelClick"/>
                 </StackPanel>
             </Border>

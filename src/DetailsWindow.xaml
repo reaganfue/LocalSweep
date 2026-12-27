@@ -23,6 +23,9 @@
                    TextWrapping="Wrap" Style="{StaticResource Caption}"/>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
+                <Border Name="VerificationNote" Background="#E5EEFF" CornerRadius="10" Padding="12,10" Margin="0,0,0,10" Visibility="Collapsed">
+                    <TextBlock Name="VerificationText" Foreground="#224B90" TextWrapping="Wrap"/>
+                </Border>
                 <Border Style="{StaticResource Card}" Padding="17,14">
                     <StackPanel>
                         <TextBlock Text="完整路徑" Style="{StaticResource Caption}"/>
@@ -33,7 +36,7 @@
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="148"/><ColumnDefinition/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="28"/><RowDefinition Height="28"/><RowDefinition Height="28"/></Grid.RowDefinitions>
-                            <TextBlock Text="檔案大小" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="掃描時大小" Style="{StaticResource Caption}"/>
                             <TextBlock Grid.Column="1" Text="{Binding ExactSize}" FontWeight="SemiBold"/>
                             <TextBlock Grid.Row="1" Text="建立時間（本機）" Style="{StaticResource Caption}"/>
                             <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding CreatedAt}"/>
