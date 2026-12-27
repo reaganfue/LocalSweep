@@ -63,6 +63,9 @@ var defaults = Scanner.StandardRules();
 var localRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 var isolated = new Scanner(defaults.Select(rule=>rule with {Root=Path.Combine(local,Path.GetRelativePath(localRoot,rule.Root))}).ToArray());
 var actual = (await isolated.ScanAsync(local,default)).Preview!.Items;
+Check("F6 bin preserve original file identity for each scanned candidate",
+    actual.Length==6 && actual.Select(c=>typeof(Candidate).GetProperty("Identity")?.GetValue(c))
+        .Where(id=>id!=null).Distinct().Count()==6);
 Check("rules six new cache roots and near misses", actual.Select(c=>c.Path).Order().SequenceEqual(expected.Order())
     && actual.Select(c=>c.Rule.Category).Distinct().Count()==6);
 Check("rules system folder at scan entry", (await isolated.ScanAsync(blocked,default)).Preview is {Items.Length:0,Skipped:>0});
@@ -72,6 +75,9 @@ await ReviewChecks.Run(sample,cache,blocked,Check);
 ComparisonChecks.Run(sample,cache,Check);
 SimulationChecks.Run(Check);
 await SimulationChecks.VerifyAsync(Check);
+await ExecutionChecks.Run(sample,cache,Check);
+Check("F6 native adapter implements the recycle bin contract",
+    typeof(Scanner).Assembly.GetType("LocalSweep.WindowsRecycleBin")?.IsAssignableTo(typeof(IRecycleBin))==true);
 var oldest = sample.Items[0];
 Check("detail creation and write from same row", oldest.Created==File.GetCreationTimeUtc(oldest.Path)
     && oldest.Modified==File.GetLastWriteTimeUtc(oldest.Path) && oldest.Created!=oldest.Modified);

@@ -12,7 +12,7 @@ namespace LocalSweep;
 
 public partial class MainWindow : Window
 {
-    private enum Page { Home, Analysis, Preview, Review, Simulation }
+    private enum Page { Home, Analysis, Preview, Review, Simulation, History }
     private readonly Scanner scanner;
     private readonly ReviewModel review = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -24,13 +24,23 @@ public partial class MainWindow : Window
     private string? chosenRoot;
     private string? message;
 
-    public MainWindow() : this(new Scanner()) { }
+    public MainWindow() : this(new Scanner(),new WindowsRecycleBin()) { }
 
-    public MainWindow(Scanner scanner)
+    public MainWindow(Scanner scanner) : this(scanner,null) { }
+
+    private readonly IRecycleBin? recycleBin;
+    internal MainWindow(Scanner scanner,IRecycleBin? bin)
     {
+        recycleBin=bin;
         this.scanner = scanner;
         InitializeComponent();
         Simulation.RunSimulation.Click += RunDryRun;
+        Simulation.CanExecuteCleanup=bin!=null;
+        Simulation.PrepareCleanup.Click += ConfirmCleanup;
+        History.RestoreOne.Click += ConfirmRestore;
+        History.RestoreAll.Click += ConfirmRestore;
+        History.OpenBin.Click += OpenRecycleBin;
+        History.StartHere.Click += (_,_)=>ShowPage(Page.Home);
         Simulation.ReviewAction.Click += (_,_) => ShowPage(review.CurrentReview.Entries.Length==0 ? Page.Preview : Page.Review);
         Width = Math.Min(Width,SystemParameters.WorkArea.Width);
         Height = Math.Min(Height,SystemParameters.WorkArea.Height);
@@ -119,6 +129,7 @@ public partial class MainWindow : Window
 
     private void Navigate(object sender,RoutedEventArgs e) =>
         ShowPage(sender == NavHome ? Page.Home : sender == NavAnalysis ? Page.Analysis :
+            sender == NavHistory ? Page.History :
             sender == NavSimulation || sender == GoSimulation ? Page.Simulation :
             sender == NavReview || sender == GoReview ? Page.Review : Page.Preview);
 
@@ -128,18 +139,19 @@ public partial class MainWindow : Window
     {
         current = page;
         bool busy = active != null;
-        foreach (var nav in new[]{NavHome,NavAnalysis,NavPreview,NavReview,NavSimulation}) nav.Tag = null;
+        foreach (var nav in new[]{NavHome,NavAnalysis,NavPreview,NavReview,NavSimulation,NavHistory}) nav.Tag = null;
         var tab = page switch { Page.Home => NavHome, Page.Analysis => NavAnalysis, Page.Preview => NavPreview,
-            Page.Simulation => NavSimulation, _ => NavReview };
+            Page.Simulation => NavSimulation, Page.History => NavHistory, _ => NavReview };
         tab.Tag = "active";
         Heading.Text = page switch { Page.Home => "磁碟概覽", Page.Analysis => "空間分析", Page.Review => "清理複核",
-            Page.Simulation => "清理試算", _ => "清理預覽" };
+            Page.Simulation => "清理試算", Page.History => "清理紀錄", _ => "清理預覽" };
         Subtitle.Text = page switch
         {
             Page.Home => "選擇要分析的磁碟或資料夾，查看空間占用情形。",
             Page.Analysis => "依占用空間排序。雙擊資料夾可掃描下一層。",
             Page.Review => "核對全部勾選項目的檔案屬性。容量依掃描時的大小試算，不會刪除檔案。",
-            Page.Simulation => "比較全部勾選的檔案。試算容量不等於實際可釋放空間，演練不會刪除或移動檔案。",
+            Page.Simulation => "先執行唯讀演練，再檢查清單。確認後才會將檔案移至資源回收筒。",
+            Page.History => "本次開啟期間的回收與復原報告。關閉後可從 Windows 資源回收筒復原。",
             _ => "限指定範圍內的已知暫存與快取，建立及最後修改都須超過 7 天。"
         };
         Home.Visibility = VisibleIf(!busy && page == Page.Home);
@@ -147,7 +159,8 @@ public partial class MainWindow : Window
         PreviewPanel.Visibility = VisibleIf(!busy && page == Page.Preview);
         ReviewPanel.Visibility = VisibleIf(!busy && page == Page.Review);
         Simulation.Visibility = VisibleIf(!busy && page==Page.Simulation);
-        Toolbar.Visibility = VisibleIf(page is not (Page.Review or Page.Simulation));
+        History.Visibility = VisibleIf(!busy && page==Page.History);
+        Toolbar.Visibility = VisibleIf(page is not (Page.Review or Page.Simulation or Page.History));
         bool canCompare = chosenRoot!=null && result?.Preview!=null;
         CompareScan.Visibility = VisibleIf(canCompare);
         CompareScan.IsEnabled = CompareReview.IsEnabled = canCompare && !busy;
@@ -158,7 +171,7 @@ public partial class MainWindow : Window
         ScanLabel.Text = result == null ? "開始掃描" : "重新掃描";
         Up.Visibility = VisibleIf(page != Page.Home && chosenRoot != null && Directory.GetParent(chosenRoot) != null);
         NoticeText.Text = busy ? null : message;
-        Notice.Visibility = VisibleIf(page is not (Page.Review or Page.Simulation) && !string.IsNullOrEmpty(NoticeText.Text));
+        Notice.Visibility = VisibleIf(page is not (Page.Review or Page.Simulation or Page.History) && !string.IsNullOrEmpty(NoticeText.Text));
         if (!busy && page == Page.Analysis) ShowAnalysis();
         if (!busy && page == Page.Preview) ShowPreview();
         if (!busy && page == Page.Review) ShowReview();
@@ -206,6 +219,8 @@ public partial class MainWindow : Window
             int done=(int)BusyProgress.Value;
             action=done<count ? $"第一輪核對  ·  {done:N0} / {count:N0} 個" : $"最後核對  ·  {done-count:N0} / {count:N0} 個";
         }
+        if (executing) action=BusyProgress.IsIndeterminate ? "正在更新掃描結果" :
+            $"已處理 {BusyProgress.Value:N0} / {BusyProgress.Maximum:N0} 個檔案";
         BusyTime.Text = $"{action}   ·   已耗時 {(int)elapsed.Elapsed.TotalSeconds:N0} 秒";
     }
 
@@ -277,12 +292,19 @@ public partial class MainWindow : Window
     private void CancelClick(object sender,RoutedEventArgs e)
     {
         CancelScan.IsEnabled = false;
-        BusyTitle.Text = simulating ? "正在停止演練…" : comparing ? "正在停止比較…" : checking ? "正在停止核對…" : "正在停止掃描…";
+        BusyTitle.Text = executing ? "正在停止，等候目前的操作完成…" :
+            simulating ? "正在停止演練…" : comparing ? "正在停止比較…" : checking ? "正在停止核對…" : "正在停止掃描…";
         active?.Cancel();
     }
     private void OnClosing(object? sender,CancelEventArgs e)
     {
         if (active == null) return;
+        if (executing)
+        {
+            e.Cancel=true;
+            CancelClick(CancelScan,new RoutedEventArgs());
+            return;
+        }
         closing = true;
         e.Cancel = true;
         active.Cancel();

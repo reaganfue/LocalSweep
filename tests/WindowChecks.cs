@@ -92,6 +92,12 @@ internal static class WindowChecks
             {
                 try
                 {
+                    if (Environment.GetCommandLineArgs().Contains("--execution-only"))
+                    {
+                        await CleanupWindowChecks.Run(Require,Click,Save);
+                        ok=true;
+                        return;
+                    }
                     await Task.Delay(250);
                     var input = Find<TextBox>("Target");
                     var scan = Find<Button>("StartScan");
@@ -493,9 +499,10 @@ internal static class WindowChecks
                     }
                     precision.Close();
                     await SimulationWindowChecks.Run(Require,Click,Save);
+                    await CleanupWindowChecks.Run(Require,Click,Save);
                     ok=true;
                 }
-                catch (Exception e) { Console.WriteLine("UI failure: " + e.Message); }
+                catch (Exception e) { Console.WriteLine("UI failure: " + e); }
                 finally { window.Close(); app.Shutdown(); }
             };
             app.Run(window);

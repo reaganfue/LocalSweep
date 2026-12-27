@@ -42,7 +42,7 @@ internal static class SimulationWindowChecks
             $"{path}|{File.GetCreationTimeUtc(path).Ticks}|{File.GetLastWriteTimeUtc(path).Ticks}|" +
             Convert.ToHexString(File.ReadAllBytes(path))).ToArray();
         var original = Inventory();
-        var window = new MainWindow(new Scanner(rules,Path.Combine(root,"missing-engine.exe")));
+        var window = new MainWindow(new Scanner(rules,Path.Combine(root,"missing-engine.exe")),new TestBin());
         T Find<T>(string name) where T:FrameworkElement =>
             window.FindName(name) as T ?? throw new InvalidDataException($"Missing {name}");
         async Task Wait()
@@ -95,6 +95,8 @@ internal static class SimulationWindowChecks
             await Wait();
             require(Label("RunStatus").Contains("演練報告") && Label("IncludedBytes")=="300 B" &&
                 Label("SkippedBytes")=="350 B" && Label("DeepBytes")=="600 B","F5 changed file blocked across strategies");
+            require(page.FindName("PrepareCleanup") is Button { IsVisible:true, IsEnabled:true },
+                "F6 confirm a verified standard selection has a cleanup entry");
             void CheckPaths(params string[] expected)
             {
                 var paths = rows.Items.Cast<SimulationRow>().Select(row=>row.File.Path).Order();

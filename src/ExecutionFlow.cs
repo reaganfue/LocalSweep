@@ -1,0 +1,123 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace LocalSweep;
+
+public partial class MainWindow
+{
+    private bool executing;
+
+    private async void ConfirmCleanup(object sender,RoutedEventArgs e)
+    {
+        if (active!=null || OwnedWindows.Count!=0 || recycleBin==null || current!=Page.Simulation ||
+            chosenRoot==null || review.LastSimulation is not { } plan) return;
+        int index=Simulation.StrategyIndex;
+        var order=CleanupExecution.Prepare(review,chosenRoot,plan,index);
+        if (order==null || new ConfirmWindow(order){Owner=this}.ShowDialog()!=true) return;
+        if (active!=null || current!=Page.Simulation || chosenRoot!=order.Root || plan!=review.LastSimulation ||
+            index!=Simulation.StrategyIndex || !IsVisible) return;
+        await Execute(order,recycleBin);
+    }
+
+    private async void ConfirmRestore(object sender,RoutedEventArgs e)
+    {
+        if (active!=null || OwnedWindows.Count!=0 || recycleBin==null || current!=Page.History ||
+            History.Current is not { } report) return;
+        bool single=sender==History.RestoreOne;
+        var selected=History.Selected;
+        if (single && selected?.CanRestore!=true) return;
+        var order=CleanupExecution.Restore(report,single ? selected : null);
+        if (order==null || new ConfirmWindow(order){Owner=this}.ShowDialog()!=true) return;
+        if (active!=null || current!=Page.History || report!=History.Current || !IsVisible ||
+            (single && selected!=History.Selected)) return;
+        await Execute(order,recycleBin);
+    }
+
+    private void OpenRecycleBin(object sender,RoutedEventArgs e)
+    {
+        if (active!=null || current!=Page.History) return;
+        try
+        {
+            using var process=Process.Start(new ProcessStartInfo("shell:RecycleBinFolder"){UseShellExecute=true});
+            History.Notice.Text="";
+        }
+        catch (Exception) { History.Notice.Text="無法開啟資源回收筒。請從 Windows 桌面開啟。"; }
+    }
+
+    private async Task Execute(CleanupExecution order,IRecycleBin bin)
+    {
+        using var stop=new CancellationTokenSource();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(30));
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,timeout.Token);
+        active=stop;
+        executing=true;
+        BusyTitle.Text=order.Restoring ? "正在復原至原位置" : "正在移至資源回收筒";
+        BusyProgress.IsIndeterminate=false;
+        BusyProgress.Maximum=order.Items.Count;
+        BusyProgress.Value=0;
+        CancelScan.Content=order.Restoring ? "取消復原" : "取消清理";
+        CancelScan.IsEnabled=true;
+        elapsed.Restart();
+        UpdateTime();
+        timer.Start();
+        ShowPage(Page.History);
+        message=null;
+        try
+        {
+            var progress=new Progress<int>(n=>
+            {
+                if (active!=stop || BusyProgress.IsIndeterminate) return;
+                BusyProgress.Value=n;
+                UpdateTime();
+            });
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            // Check the live plan on the dispatcher before handing off the immutable batch.
+            Target.Text=order.Root;
+            Target.CaretIndex=Target.Text.Length;
+            var pending=order.RunAsync(bin,progress,linked.Token);
+            ResetResults();
+            var report=await pending;
+            report.RescanNote="舊掃描已失效，請重新掃描。";
+            if (report.Uncertain)
+                report.RescanNote="結果不明，請先核對原位置與回收筒。";
+            else if (!linked.IsCancellationRequested)
+            {
+                BusyTitle.Text="正在重新掃描原範圍";
+                BusyProgress.IsIndeterminate=true;
+                CancelScan.Content="停止重掃";
+                UpdateTime();
+                try
+                {
+                    var refreshed=await scanner.ScanAsync(order.Root,linked.Token);
+                    linked.Token.ThrowIfCancellationRequested();
+                    chosenRoot=order.Root;
+                    result=refreshed;
+                    review.Reset(refreshed.Preview);
+                    RefreshCategories();
+                    message=ScanNotes(refreshed);
+                    report.RescanNote=refreshed.Preview==null ? "候選重掃失敗，請重新掃描。" :
+                        refreshed.Preview.ReadErrors!=0 || refreshed.Disk?.Status!="complete" ?
+                            "僅部分重掃成功，請查閱掃描提示。" : "已重新掃描原範圍。";
+                }
+                catch (OperationCanceledException) { report.RescanNote="已停止重掃，原操作結果保留。"; }
+                catch (Exception) { ResetResults(); report.RescanNote="重掃失敗，請重新掃描。"; }
+            }
+            if (timeout.IsCancellationRequested) report.RescanNote="已達 30 分鐘，停止後續作業。"+report.RescanNote;
+            History.Publish(report);
+            LoadDrives();
+        }
+        catch (Exception ex)
+        {
+            History.Notice.Text=$"操作未完整結束（0x{ex.HResult:X8}）。請先核對原路徑和資源回收筒，勿重複執行。";
+        }
+        finally
+        {
+            timer.Stop();
+            elapsed.Stop();
+            active=null;
+            executing=false;
+            ShowPage(Page.History);
+        }
+    }
+}

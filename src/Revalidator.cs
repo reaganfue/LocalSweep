@@ -43,7 +43,11 @@ public static class Revalidator
             if ((attributes & FileAttributes.Directory) != 0)
                 return new(snapshot,FileState.Changed,null,false,"原檔案位置已變成資料夾。");
 
-            var current = new Candidate(path,file.Length,file.LastWriteTimeUtc,rule) {Created=file.CreationTimeUtc};
+            var current = new Candidate(path,file.Length,file.LastWriteTimeUtc,rule)
+            {
+                Created=file.CreationTimeUtc,
+                Identity=snapshot.Identity==null ? null : FileIdentity.Read(path)
+            };
             bool eligible = Scanner.Old(current.Created,current.Modified,now);
             var state = !SameAttributes(current,snapshot) ? FileState.Changed : eligible ? FileState.Matched : FileState.Skipped;
             return new(snapshot,state,current,eligible,eligible
@@ -59,7 +63,8 @@ public static class Revalidator
     }
 
     internal static bool SameAttributes(Candidate left, Candidate right) =>
-        left.Size==right.Size && left.Modified==right.Modified && left.Created==right.Created;
+        left.Size==right.Size && left.Modified==right.Modified && left.Created==right.Created &&
+        left.Identity==right.Identity;
 
     public static Task<Finding[]> VerifyAsync(Candidate[] files, string scope, IProgress<int>? progress, CancellationToken token)
         => Task.Run(() =>

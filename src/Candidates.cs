@@ -88,7 +88,11 @@ public sealed partial class Scanner
                         if (entry is DirectoryInfo child) { todo.Push(child); continue; }
                         if (entry is FileInfo file && Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now)
                             && AllowedExtension(file,rule))
-                            items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule) { Created = file.CreationTimeUtc });
+                            items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule)
+                            {
+                                Created = file.CreationTimeUtc,
+                                Identity = FileIdentity.Read(file.FullName)
+                            });
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; readErrors++; }
