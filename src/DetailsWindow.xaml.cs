@@ -7,12 +7,18 @@ public partial class DetailsWindow : Window
     private readonly ReviewModel review;
     private readonly CandidateRow row;
 
-    public DetailsWindow(ReviewModel review, CandidateRow row)
+    public DetailsWindow(ReviewModel review, CandidateRow row, ReviewEntry? entry = null)
     {
         this.review = review;
         this.row = row;
         InitializeComponent();
         DataContext = row;
+        if (entry != null)
+        {
+            VerificationNote.Visibility = Visibility.Visible;
+            VerificationText.Text = $"{entry.Status}  ·  {entry.Explanation}";
+            Height = Math.Min(Height+65,SystemParameters.WorkArea.Height);
+        }
     }
 
     private void ExcludeClick(object sender, RoutedEventArgs e)

@@ -68,6 +68,7 @@ Check("rules six new cache roots and near misses", actual.Select(c=>c.Path).Orde
 Check("rules system folder at scan entry", (await isolated.ScanAsync(blocked,default)).Preview is {Items.Length:0,Skipped:>0});
 Check("rules system ancestor inside rule", (await isolated.ScanAsync(nested,default)).Preview is {Items.Length:0,Skipped:>0});
 var sample = (await scanner.ScanAsync(cache,default)).Preview!;
+await ReviewChecks.Run(sample,cache,blocked,Check);
 var oldest = sample.Items[0];
 Check("detail creation and write from same row", oldest.Created==File.GetCreationTimeUtc(oldest.Path)
     && oldest.Modified==File.GetLastWriteTimeUtc(oldest.Path) && oldest.Created!=oldest.Modified);
@@ -106,6 +107,13 @@ Check("exclude quoted normalized path",fresh.Exclude("\""+Path.Combine(sub,"othe
 var unicode = new ReviewModel();
 var similar = sub+"\u3000";
 var pair = new Preview([oldest, oldest with {Path=Path.Combine(similar,"old.tmp"),Size=31}],0);
+var literal = new ReviewModel();
+literal.Reset(pair);
+literal.SetAll(literal.Rows,true);
+var allPaths = literal.CurrentReview;
+Check("P1 literal search preserves final ideographic space",allPaths.Filter("sub\u3000") is [{Row.File.Size:31}]);
+Check("P2 clear search restores both paths and subtotal",allPaths.Filter("") is [{Row.File.Size:300},{Row.File.Size:31}]
+    && allPaths.Total==331 && literal.SelectedSize=="331 B");
 unicode.Reset(pair);
 Check("exclude quoted and plain distinct paths", unicode.Exclude(sub)==null && unicode.Exclude("\""+similar+"\"")==null && unicode.Total==0);
 Check("exclude restore precise entry with ideographic space", unicode.Restore(similar) && unicode.ExcludedPaths.SequenceEqual([sub])

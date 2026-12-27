@@ -56,7 +56,7 @@ public sealed class CandidateRow(Candidate file, Action<Candidate,bool> update, 
     } = chosen;
 }
 
-public sealed class ReviewModel
+public sealed partial class ReviewModel
 {
     private readonly Exclusions exclusions = new();
     private Candidate[] snapshot = [];
@@ -94,6 +94,7 @@ public sealed class ReviewModel
 
     private void Rebuild()
     {
+        InvalidateReview();
         int version = ++generation;
         // Discard late WPF updates from a previous scan or a now-hidden row.
         void Update(Candidate file,bool chosen)
@@ -118,6 +119,7 @@ public sealed class ReviewModel
     }
     private void Change(Candidate item, bool chosen)
     {
+        InvalidateReview();
         selected.Set(item,chosen);
         if (!batching) Changed?.Invoke();
     }

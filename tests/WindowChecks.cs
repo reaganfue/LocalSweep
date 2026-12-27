@@ -199,9 +199,82 @@ internal static class WindowChecks
                     Click(Find<Button>("SelectVisible"));
                     categories.SelectedItem="另一分類";
                     Require(preview.Items.Count==1 && Find<TextBlock>("SelectedSize").Text=="407 B","filter keeps other selection");
+                    Require(window.FindName("NavReview") is Button { IsVisible:true },"review page available from filtered preview");
+                    Click(Find<Button>("GoReview"));
+                    var selected = Find<ListBox>("ReviewList");
+                    var search = Find<TextBox>("ReviewSearch");
+                    var group = Find<ComboBox>("ReviewCategory");
+                    var status = Find<ComboBox>("ReviewState");
+                    var order = Find<ComboBox>("ReviewSort");
+                    var verify = Find<Button>("VerifyAll");
+                    var matched = Find<TextBlock>("MatchedSize");
+                    var total = Find<TextBlock>("ReviewSize");
+                    var attention = Find<TextBlock>("AttentionSize");
+                    Require(selected.IsVisible && selected.Items.Count==3 && total.Text=="407 B" &&
+                        matched.Text=="—" && attention.Text=="—","all categories selected, no verification yet");
+                    Require(group.Items.Count==3 && group.Items[2].ToString()!.Contains("7 B"),"category totals");
+                    search.Text="SUB";
+                    Require(selected.Items.Count==1 && Find<TextBlock>("ReviewSubtotal").Text.Contains("300 B")
+                        && total.Text=="407 B","path filter keeps global size");
+                    group.SelectedIndex=2;
+                    Require(selected.Items.Count==0 && verify.IsEnabled && Find<TextBlock>("ReviewEmpty").Text.Contains("篩選"),
+                        "empty intersection keeps verification enabled");
+                    Click(verify);
+                    Click(Find<Button>("CancelScan"));
+                    await Wait();
+                    Require(total.Text=="407 B" && matched.Text=="—" && Find<TextBlock>("ReviewStatus").Text.Contains("取消"),
+                        "cancel returns to pending review");
+                    Click(verify);
+                    await Wait();
+                    Require(matched.Text=="407 B" && attention.Text=="0 B" && selected.Items.Count==0,
+                        "retry includes all hidden selections");
+                    search.Text="";
+                    Require(selected.Items.Count==1 && Find<TextBlock>("ReviewSubtotal").Text.Contains("7 B"),
+                        "category filter subtotal");
+                    Click(Find<Button>("ResetFilters"));
+                    order.SelectedIndex=1;
+                    selected.UpdateLayout();
+                    Require(selected.Items.Count==3 && Visuals<TextBlock>(selected).Any(t=>t.Text=="資料相符")
+                        && matched.Text=="407 B","status appears after verification");
+                    Require(selected.Items[0] is ReviewEntry {Row.File.Size:7},
+                        "size ordering");
+                    status.SelectedIndex=2;
+                    Require(selected.Items.Count==0 && matched.Text=="407 B","status filter does not invalidate results");
+                    Click(Find<Button>("ResetFilters"));
+                    await Task.Delay(100);
+                    Save("reviewCompact");
+                    window.Width=1140; window.Height=784;
+                    await Task.Delay(120);
+                    Save("review");
+                    Require(Visuals<TextBlock>(selected).Any(t=>t.Text.EndsWith(@"Temp\sub") && t.ActualWidth>0),
+                        "distinguish parent directories for duplicate names");
+                    Dialog(Visuals<Button>(selected).First(b=>b.Name=="ReviewDetails"),w=>
+                        Require(Visuals<TextBlock>(w).Any(t=>t.IsVisible && t.Text.Contains("資料相符")),
+                            "review status visible without hovering"));
+                    Click(Visuals<Button>(selected).First(b=>b.Name=="UnselectItem"));
+                    Require(total.Text=="107 B" && matched.Text=="—" && selected.Items.Count==2,
+                        "remove one selection invalidates verification");
+                    Click(Find<Button>("NavPreview"));
+                    Require(Find<TextBlock>("SelectedSize").Text=="107 B","preview sees review edits");
+                    categories.SelectedIndex=0;
+                    Click(Find<Button>("SelectVisible"));
+                    categories.SelectedItem="另一分類";
                     Dialog(FirstDetail(),w=>Click((Button)w.FindName("ExcludeFolder")));
                     Require(categories.SelectedIndex==0 && preview.Items.Count==2 && Find<TextBlock>("SelectedSize").Text=="400 B",
                         "last item in category excluded, other rows retained");
+                    Click(Find<Button>("NavReview"));
+                    Require(total.Text=="400 B" && selected.Items.Count==2,"review sees preview exclusion");
+                    Click(verify);
+                    await Wait();
+                    selected.UpdateLayout();
+                    Dialog(Visuals<Button>(selected).First(b=>b.Name=="ReviewDetails"),w=>Click((Button)w.FindName("ExcludeFile")));
+                    Require(total.Text=="100 B" && matched.Text=="—" && selected.Items.Count==1,"review details exclusion");
+                    Dialog(Find<Button>("ReviewExclusions"),w=>
+                    {
+                        ((ListBox)w.FindName("Entries")).SelectedItem=expectedPath;
+                        Click((Button)w.FindName("RestorePath"));
+                    });
+                    Require(total.Text=="100 B" && selected.Items.Count==1,"restored item stays unchecked on review");
                     Click(Find<Button>("NavHome"));
                     input.Text = folder;
                     Click(scan);
@@ -210,6 +283,9 @@ internal static class WindowChecks
                     Require(Find<TextBlock>("NoticeText").Text.Contains("取消") && list.Items.Count==0,"cancel discards prior data");
                     Click(Find<Button>("NavPreview"));
                     Dialog(manage,w=>Require(((ListBox)w.FindName("Entries")).Items.Count==1,"cancellation retains exclusions"));
+                    Click(Find<Button>("NavReview"));
+                    Require(selected.Items.Count==0 && !verify.IsEnabled && total.Text=="0 B" && matched.Text=="—",
+                        "new scan clears review without claiming success");
                     Click(Find<Button>("NavHome"));
                     input.Text = Path.Combine(folder,"missing");
                     Click(scan);
@@ -228,6 +304,46 @@ internal static class WindowChecks
                     Click(Find<Button>("NavPreview"));
                     Dialog(Find<Button>("ManageExclusions"),w=>Require(((ListBox)w.FindName("Entries")).Items.Count==0,
                         "new window starts with empty exclusion list"));
+                    // Isolated test source. Simulate an external edit only to this freshly created fixture.
+                    window.Close();
+                    string changeRoot = Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","changes",
+                        Guid.NewGuid().ToString("N"),"快取"))).FullName;
+                    string changed = Path.Combine(changeRoot,"changed.tmp");
+                    string stable = Path.Combine(changeRoot,"stable.tmp");
+                    foreach(var path in new[]{changed,stable})
+                    {
+                        File.WriteAllBytes(path,new byte[path==changed ? 300 : 100]);
+                        File.SetCreationTimeUtc(path,DateTime.UtcNow.AddDays(-14));
+                        File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-9));
+                    }
+                    window = new MainWindow(new Scanner([new Rule(changeRoot,"測試暫存","這是測試用快取。",[".tmp"])],
+                        Path.Combine(changeRoot,"unavailable-engine.exe")));
+                    window.Show();
+                    Find<TextBox>("Target").Text=changeRoot;
+                    Click(Find<Button>("StartScan"));
+                    await Wait();
+                    Click(Find<Button>("NavPreview"));
+                    Click(Find<Button>("SelectVisible"));
+                    Click(Find<Button>("GoReview"));
+                    File.SetLastWriteTimeUtc(changed,DateTime.UtcNow.AddDays(-1));
+                    string[] Fixture() => Directory.GetFiles(changeRoot).Order().Select(path=>
+                        $"{path}|{File.GetCreationTimeUtc(path).Ticks}|{File.GetLastWriteTimeUtc(path).Ticks}|" +
+                        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)))).ToArray();
+                    var original = Fixture();
+                    Click(Find<Button>("VerifyAll"));
+                    await Wait();
+                    Require(Find<TextBlock>("ReviewSize").Text=="400 B" && Find<TextBlock>("MatchedSize").Text=="100 B"
+                        && Find<TextBlock>("AttentionSize").Text=="300 B","real edit detected even without disk analysis");
+                    Save("reviewMixed");
+                    Find<ComboBox>("ReviewState").SelectedIndex=2;
+                    var flagged=Find<ListBox>("ReviewList");
+                    Require(flagged.Items.Count==1 && flagged.Items[0] is ReviewEntry {Row.Name:"changed.tmp",State:FileState.Changed},
+                        "changed filter returns only changed path");
+                    Require(original.SequenceEqual(Fixture()),"recheck leaves external edit and unchanged file intact");
+                    Click(Find<Button>("VerifyAll"));
+                    window.Close();
+                    for(int i=0;i<200 && window.IsVisible;i++) await Task.Delay(20);
+                    Require(!window.IsVisible,"close during verification cancels and exits");
                     ok=true;
                 }
                 catch (Exception e) { Console.WriteLine("UI failure: " + e.Message); }
