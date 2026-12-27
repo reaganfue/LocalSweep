@@ -102,6 +102,11 @@ public static class TestDrive {
     Invoke-Widget 'Deep'
     $null = Wait-Widget 'DeepBytes' '0 B'
     Write-Output 'PASS published simulation shows zero bytes and requires a selection'
+    if ((Wait-Widget 'PrepareCleanup').Current.IsEnabled) { throw 'Cleanup enabled without a verified plan' }
+    Invoke-Widget 'NavHistory'
+    $null = Wait-Widget 'StartHere'
+    $null = Wait-Widget 'OpenBin'
+    Write-Output 'PASS empty history and disabled cleanup in the packaged app'
     if (Compare-Object $before @(Get-SampleManifest)) {throw 'Changed fixture'}
     Write-Output 'PASS original names, creation/write times and hashes unchanged'
 } finally {

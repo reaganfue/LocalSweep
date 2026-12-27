@@ -189,6 +189,8 @@
         </Grid>
         <Border Grid.Row="3" Style="{StaticResource Card}" Padding="14,11" Margin="0,11,0,0">
             <DockPanel>
+                <Button Name="PrepareCleanup" Content="確認清單…" DockPanel.Dock="Right" Style="{StaticResource Outline}" VerticalAlignment="Center"
+                        Margin="8,0,0,0" Padding="12,9" IsEnabled="False" ToolTipService.ShowOnDisabled="True"/>
                 <Button Name="RunSimulation" Content="開始演練" DockPanel.Dock="Right" Style="{StaticResource Main}" VerticalAlignment="Center"
                         ToolTipService.ShowOnDisabled="True"/>
                 <Button Name="ReviewAction" Content="清理複核" DockPanel.Dock="Right" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="9,0"/>

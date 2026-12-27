@@ -72,6 +72,8 @@ public sealed class DryRunResult
 public sealed partial class ReviewModel
 {
     public CleanupPlan? LastSimulation { get; private set; }
+    internal string? SimulationRoot { get; private set; }
+    internal Exclusions CopyExclusions() => exclusions.Copy();
 
     public DryRunService PrepareDryRun(string scope) => new(scope,CurrentReview,exclusions.Copy());
 
@@ -81,6 +83,7 @@ public sealed partial class ReviewModel
             result.Source!=CurrentReview || result.Source.Entries.Length==0) return false;
         summary=result.Verified;
         LastSimulation=result.Plan;
+        SimulationRoot=scope;
         return true;
     }
 }

@@ -38,6 +38,7 @@ public record Rule(string Root, string Category, string Reason, string[]? Extens
 public record Candidate(string Path, long Size, DateTime Modified, Rule Rule)
 {
     public DateTime Created { get; init; }
+    public FileIdentity? Identity { get; init; }
 }
 public record Preview(Candidate[] Items, int Skipped)
 {

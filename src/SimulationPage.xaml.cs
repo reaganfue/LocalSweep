@@ -53,6 +53,8 @@ public partial class SimulationPage : UserControl
     private ReviewSummary? source;
     private CleanupPlan? plan;
     private int selected=1;
+    internal int StrategyIndex => selected;
+    internal bool CanExecuteCleanup { get; set; }
     private int errors;
     private bool updating;
     private string? notice;
@@ -126,6 +128,12 @@ public partial class SimulationPage : UserControl
         Mark(Standard,StandardMark,StandardBar,1);
         Mark(Deep,DeepMark,DeepBar,2);
         var result=plan.Options[selected];
+        PrepareCleanup.IsEnabled=CanExecuteCleanup && plan.CompletedAt.HasValue && result.Count>0;
+        PrepareCleanup.Style=(Style)FindResource(PrepareCleanup.IsEnabled ? "Main" : "Outline");
+        RunSimulation.Style=(Style)FindResource(PrepareCleanup.IsEnabled ? "Outline" : "Main");
+        PrepareCleanup.ToolTip=!CanExecuteCleanup ? "此視窗只提供預覽。" :
+            plan.CompletedAt==null ? "請先完成唯讀演練。" : result.Count==0 ? "此策略沒有可回收的檔案。" :
+            $"檢視{result.Policy.Name}的全部 {result.Count:N0} 個納入項目，確認後才會回收。";
         IncludedCount.Text=$"納入 {result.Count:N0} 個";
         IncludedBytes.Text=Units.Format(result.Bytes);
         IncludedBytes.ToolTip=$"{result.Bytes:N0} 位元組";
