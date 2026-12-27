@@ -16,7 +16,7 @@ pwsh -NoProfile -File .\Build.ps1
 
 若使用 ZIP，直接在解壓縮後、含有 `Build.ps1` 的資料夾執行最後一行即可。
 
-[建置腳本](Build.ps1) 會下載並核對 .NET SDK 10.0.405 與 Mole Windows 分析器的雜湊，並還原 Windows x64 執行套件。SDK 與套件放在專案的 `.tools/`，不修改系統 PATH。建置完成後，雙擊 `app\LocalSweep.exe`。程式自帶執行環境，移到另一台電腦時請複製整個 `app` 資料夾。
+[建置腳本](Build.ps1) 首次建置會下載並核對 .NET SDK 10.0.405 與 Mole Windows 分析器的雜湊，並還原 Windows x64 執行套件。SDK 置於專案的 `.tools/`，套件位置依 NuGet 設定而定。腳本不修改系統 PATH。建置完成後，雙擊 `app\LocalSweep.exe`。程式自帶執行環境，移到另一台電腦時請複製整個 `app` 資料夾。
 
 ## 掃描與檢視
 
