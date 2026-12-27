@@ -29,12 +29,19 @@ public record Volume(string Root, string Label, string Info, long Total, long Fr
     }
 }
 
-public sealed class CandidateRow(Candidate file, Action<Candidate,bool> update) : INotifyPropertyChanged
+public sealed class CandidateRow(Candidate file, Action<Candidate,bool> update, bool chosen = false) : INotifyPropertyChanged
 {
     public Candidate File { get; } = file;
     public string Volume => Units.Format(File.Size);
     public string Name => Path.GetFileName(File.Path);
+    public string Parent => Path.GetDirectoryName(File.Path) ?? "";
     public string Date => File.Modified.ToLocalTime().ToString("yyyy/MM/dd");
+    public string CreatedAt => File.Created == default ? "—" : File.Created.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
+    public string ModifiedAt => File.Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
+    public string ExactSize => $"{Volume}  ·  {File.Size:N0} 位元組";
+    public string Match => File.Rule.Extensions is { } extensions
+        ? $"位於指定目錄，符合 {string.Join("、",extensions)} 副檔名條件。"
+        : "位於此應用程式的指定快取目錄。";
     public event PropertyChangedEventHandler? PropertyChanged;
     public bool Chosen
     {
@@ -46,23 +53,61 @@ public sealed class CandidateRow(Candidate file, Action<Candidate,bool> update) 
             update(File,value);
             PropertyChanged?.Invoke(this,new(nameof(Chosen)));
         }
-    }
+    } = chosen;
 }
 
 public sealed class ReviewModel
 {
+    private readonly Exclusions exclusions = new();
+    private Candidate[] snapshot = [];
+    private int generation;
     private Selection selected = new();
     public CandidateRow[] Rows { get; private set; } = [];
     public event Action? Changed;
     public string SelectedSize => Units.Format(selected.Bytes);
     public string SelectedCount => $"已勾選 {selected.Count:N0} 個檔案  ·  所有分類共 {Rows.Length:N0} 個候選";
-    public long Total => Rows.Sum(row=>row.File.Size);
+    public long Total { get; private set; }
+    public int Hidden => snapshot.Length - Rows.Length;
+    public string[] ExcludedPaths => exclusions.Entries;
     private bool batching;
 
     public void Reset(Preview? result)
     {
         selected = new();
-        Rows = result?.Items.Select(file=>new CandidateRow(file,Change)).ToArray() ?? [];
+        snapshot = result?.Items ?? [];
+        Rebuild();
+    }
+
+    public string? Exclude(string path)
+    {
+        string? error = exclusions.Add(path);
+        if (error == null) Rebuild();
+        return error;
+    }
+
+    public bool Restore(string path)
+    {
+        if (!exclusions.Remove(path)) return false;
+        Rebuild();
+        return true;
+    }
+
+    private void Rebuild()
+    {
+        int version = ++generation;
+        // Discard late WPF updates from a previous scan or a now-hidden row.
+        void Update(Candidate file,bool chosen)
+        {
+            if (version == generation) Change(file,chosen);
+        }
+        var visible = new List<CandidateRow>();
+        foreach (var file in snapshot)
+        {
+            if (exclusions.Matches(file.Path)) selected.Set(file,false);
+            else visible.Add(new CandidateRow(file,Update,selected.Contains(file)));
+        }
+        Rows = visible.ToArray();
+        Total = Rows.Sum(row=>row.File.Size);
         Changed?.Invoke();
     }
     public void SetAll(IEnumerable<CandidateRow> rows, bool value)

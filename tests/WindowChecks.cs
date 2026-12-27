@@ -37,15 +37,35 @@ internal static class WindowChecks
                 Require(button.IsEnabled && button.IsVisible, button.Name + " available");
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,button));
             }
-            void Save(string name)
+            void Save(string name, Window? target=null)
             {
-                window.UpdateLayout();
-                var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96,96,PixelFormats.Pbgra32);
-                image.Render(window);
+                target ??= window;
+                target.UpdateLayout();
+                var image = new RenderTargetBitmap((int)target.ActualWidth, (int)target.ActualHeight, 96,96,PixelFormats.Pbgra32);
+                image.Render(target);
                 var png = new PngBitmapEncoder();
                 png.Frames.Add(BitmapFrame.Create(image));
                 using var f = File.Create(Path.Combine("artifacts", name+".png"));
                 png.Save(f);
+            }
+            void Dialog(Button opener, Action<Window> inspect)
+            {
+                Exception? error = null;
+                bool inspected = false;
+                var pending = window.Dispatcher.InvokeAsync(() =>
+                {
+                    var child = app.Windows.Cast<Window>().SingleOrDefault(w=>w.IsVisible && w!=window);
+                    try
+                    {
+                        if (child==null) throw new InvalidDataException("dialog not shown");
+                        inspect(child);
+                        inspected = true;
+                    }
+                    catch(Exception ex) { error = ex; }
+                    finally { if (child?.IsVisible==true) child.Close(); }
+                },System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Click(opener);
+                if (!inspected) { pending.Abort(); throw error ?? new InvalidDataException("dialog action missing"); }
             }
             async Task Wait()
             {
@@ -102,17 +122,95 @@ internal static class WindowChecks
                     await Task.Delay(100);
                     Require(Find<TextBlock>("SelectedSize").Text=="400 B", "400 B selected");
                     Save("preview");
+                    Require(Visuals<Button>(preview).Any(b=>b.Name=="ShowDetails")
+                        && window.FindName("ManageExclusions") is Button { IsVisible:true },"detail and exclusion actions");
+                    Button FirstDetail()
+                    {
+                        window.UpdateLayout();
+                        return Visuals<Button>(preview).First(b=>b.Name=="ShowDetails");
+                    }
+                    var manage = Find<Button>("ManageExclusions");
+                    string expectedPath = Path.Combine(cache,"sub","old.tmp");
+                    Dialog(FirstDetail(), w =>
+                    {
+                        var labels = Visuals<TextBlock>(w).Select(t=>t.Text).ToArray();
+                        Require(w.FindName("FullPath") is TextBox { IsReadOnly:true } path && path.Text==expectedPath
+                            && labels.Contains(File.GetCreationTime(expectedPath).ToString("yyyy/MM/dd HH:mm:ss"))
+                            && labels.Contains(File.GetLastWriteTime(expectedPath).ToString("yyyy/MM/dd HH:mm:ss"))
+                            && labels.Contains("測試暫存") && labels.Any(s=>s.Contains("300 位元組")), "detail same row snapshot");
+                        Save("detail",w);
+                    });
+                    Require(Find<TextBlock>("SelectedSize").Text=="400 B","viewing details leaves selection intact");
+                    Dialog(FirstDetail(), w=>Click((Button)w.FindName("ExcludeFile")));
+                    Require(preview.Items.Count==1 && Find<TextBlock>("SelectedSize").Text=="100 B","exclude one file");
+                    Click(Find<Button>("NavAnalysis"));
+                    Require(Find<TextBlock>("TotalSize").Text=="490 B" && Find<TextBlock>("CandidateSize").Text=="100 B",
+                        "disk size unaffected by exclusion");
+                    Click(Find<Button>("NavPreview"));
+                    Dialog(FirstDetail(), w=>Click((Button)w.FindName("ExcludeFolder")));
+                    Require(preview.Items.Count==0 && Find<TextBlock>("SelectedSize").Text=="0 B"
+                        && Find<TextBlock>("PreviewEmpty").Text.Contains("排除"),"parent hides all");
+                    Click(scan);
+                    await Wait();
+                    Require(preview.Items.Count==0 && manage.IsEnabled,"exclusions apply on rescan");
+                    Dialog(manage, w=>
+                    {
+                        // Simulate a second invocation routed to the owner while the dialog is active.
+                        var closeExtra = window.Dispatcher.InvokeAsync(() =>
+                        {
+                            foreach (Window other in window.OwnedWindows.Cast<Window>().Where(item=>item!=w).ToArray())
+                                other.Close();
+                        },System.Windows.Threading.DispatcherPriority.ContextIdle);
+                        manage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,manage));
+                        Require(closeExtra.Abort(),"only one exclusion dialog can open at once");
+                        var entries = (ListBox)w.FindName("Entries");
+                        var manual = (TextBox)w.FindName("PathInput");
+                        var add = (Button)w.FindName("AddPath");
+                        Require(entries.Items.Count==2 && entries.Items.Contains(expectedPath) && entries.Items.Contains(cache),"session entries");
+                        manual.Text="relative";
+                        Click(add);
+                        Require(entries.Items.Count==2 && ((TextBlock)w.FindName("Feedback")).Text.Contains("完整"), "invalid entry feedback");
+                        manual.Text=root;
+                        Click(add);
+                        Require(entries.Items.Count==3 && entries.Items.Contains(root),"custom entry");
+                        Save("exclusions",w);
+                        foreach (var entry in new[]{cache, expectedPath, root})
+                        {
+                            entries.SelectedItem=entry;
+                            Click((Button)w.FindName("RestorePath"));
+                        }
+                        Require(entries.Items.Count==0,"all paths restored");
+                    });
+                    Require(preview.Items.Count==2 && Find<TextBlock>("SelectedSize").Text=="0 B","restore without rescan or auto-check");
+                    window.Width=920; window.Height=620;
+                    await Task.Delay(100);
+                    Save("previewCompact");
+                    Click(Find<Button>("SelectVisible"));
                     Click(Find<Button>("ClearSelected"));
                     Require(Find<TextBlock>("SelectedSize").Text=="0 B"
                         && Find<TextBlock>("SelectedCount").Text.StartsWith("已勾選 0 個檔案")
                         && preview.Items.Cast<CandidateRow>().All(item=>!item.Chosen),
                         "selection reset to exactly 0 B, 0 files, no checked rows");
+                    input.Text=folder;
+                    Click(scan);
+                    await Wait();
+                    var categories = Find<ComboBox>("Categories");
+                    Require(categories.Items.Count==3 && preview.Items.Count==3,"two categories plus all");
+                    Click(Find<Button>("SelectVisible"));
+                    categories.SelectedItem="另一分類";
+                    Require(preview.Items.Count==1 && Find<TextBlock>("SelectedSize").Text=="407 B","filter keeps other selection");
+                    Dialog(FirstDetail(),w=>Click((Button)w.FindName("ExcludeFolder")));
+                    Require(categories.SelectedIndex==0 && preview.Items.Count==2 && Find<TextBlock>("SelectedSize").Text=="400 B",
+                        "last item in category excluded, other rows retained");
                     Click(Find<Button>("NavHome"));
                     input.Text = folder;
                     Click(scan);
                     Click(Find<Button>("CancelScan"));
                     await Wait();
                     Require(Find<TextBlock>("NoticeText").Text.Contains("取消") && list.Items.Count==0,"cancel discards prior data");
+                    Click(Find<Button>("NavPreview"));
+                    Dialog(manage,w=>Require(((ListBox)w.FindName("Entries")).Items.Count==1,"cancellation retains exclusions"));
+                    Click(Find<Button>("NavHome"));
                     input.Text = Path.Combine(folder,"missing");
                     Click(scan);
                     await Wait();
@@ -123,10 +221,17 @@ internal static class WindowChecks
                     await Wait();
                     Require(list.IsVisible && list.Items.Count==2, "recover and rescan");
                     Save("compact");
+                    app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    window.Close();
+                    window = new MainWindow(scanner);
+                    window.Show();
+                    Click(Find<Button>("NavPreview"));
+                    Dialog(Find<Button>("ManageExclusions"),w=>Require(((ListBox)w.FindName("Entries")).Items.Count==0,
+                        "new window starts with empty exclusion list"));
                     ok=true;
                 }
                 catch (Exception e) { Console.WriteLine("UI failure: " + e.Message); }
-                finally { window.Close(); }
+                finally { window.Close(); app.Shutdown(); }
             };
             app.Run(window);
         });

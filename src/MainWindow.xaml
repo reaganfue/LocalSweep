@@ -29,7 +29,7 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.1" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v0.2" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
@@ -252,6 +252,7 @@
                 <Border Style="{StaticResource Card}" Padding="16,12">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                            <Button Name="ManageExclusions" DockPanel.Dock="Right" Content="排除清單" Click="ManageClick" Padding="11,5" Style="{StaticResource Outline}" Margin="10,0,0,0" ToolTip="管理本次排除，關閉程式即清空"/>
                             <Button Name="ClearSelected" DockPanel.Dock="Right" Content="取消勾選" Click="ToggleAll" Padding="9,5"/>
                             <Button Name="SelectVisible" DockPanel.Dock="Right" Content="勾選此分類" Click="ToggleAll" Foreground="{StaticResource Blue}" Padding="9,5"/>
                             <ComboBox Name="Categories" DockPanel.Dock="Left" MinWidth="182" VerticalContentAlignment="Center" Padding="8,6" AutomationProperties.Name="篩選分類" SelectionChanged="FilterPreview"/>
@@ -262,25 +263,30 @@
                             <ListBox Name="PreviewList" AutomationProperties.Name="清理候選">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Margin="8,10,12,10" ToolTip="{Binding File.Path}" AutomationProperties.Name="{Binding Name}">
-                                            <Grid Margin="10,0,0,0">
-                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="104"/></Grid.ColumnDefinitions>
-                                                <StackPanel>
-                                                    <DockPanel>
-                                                        <Border DockPanel.Dock="Left" Background="#EBF2FF" CornerRadius="5" Padding="7,3" Margin="0,0,9,0">
-                                                            <TextBlock Text="{Binding File.Rule.Category}" Foreground="#245AC6" FontSize="12"/>
-                                                        </Border>
-                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    </DockPanel>
-                                                    <TextBlock Text="{Binding File.Path}" Margin="0,4,0,1" TextTrimming="CharacterEllipsis" Style="{StaticResource Caption}"/>
-                                                    <TextBlock Text="{Binding File.Rule.Reason}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                    <TextBlock Text="{Binding Volume}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
-                                                    <TextBlock Text="{Binding Date}" Style="{StaticResource Caption}" Margin="0,4,0,0" HorizontalAlignment="Right" ToolTip="最後修改日期"/>
-                                                </StackPanel>
-                                            </Grid>
-                                        </CheckBox>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Name="ShowDetails" Content="明細" Click="DetailsClick"
+                                                    Foreground="{StaticResource Blue}" Padding="8,5" Margin="0,0,4,0" VerticalAlignment="Center"
+                                                    ToolTip="檢視入選條件、時間或排除此項"/>
+                                            <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Margin="8,10,12,10" ToolTip="{Binding File.Path}" AutomationProperties.Name="{Binding Name}">
+                                                <Grid Margin="10,0,0,0">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="104"/></Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <DockPanel>
+                                                            <Border DockPanel.Dock="Left" Background="#EBF2FF" CornerRadius="5" Padding="7,3" Margin="0,0,9,0">
+                                                                <TextBlock Text="{Binding File.Rule.Category}" Foreground="#245AC6" FontSize="12"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        </DockPanel>
+                                                        <TextBlock Text="{Binding File.Path}" Margin="0,4,0,1" TextTrimming="CharacterEllipsis" Style="{StaticResource Caption}"/>
+                                                        <TextBlock Text="{Binding File.Rule.Reason}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                        <TextBlock Text="{Binding Volume}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding Date}" Style="{StaticResource Caption}" Margin="0,4,0,0" HorizontalAlignment="Right" ToolTip="最後修改日期"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </CheckBox>
+                                        </DockPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>

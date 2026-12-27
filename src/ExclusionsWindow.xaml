@@ -1,0 +1,47 @@
+<Window x:Class="LocalSweep.ExclusionsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="排除清單" Width="700" Height="506" MinWidth="540" MinHeight="420"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="zh-TW"
+    FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="14" Foreground="#182A46" Background="#F4F7FC"
+    TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Window.Resources><ResourceDictionary Source="Theme.xaml"/></Window.Resources>
+    <DockPanel Margin="22,18">
+        <StackPanel DockPanel.Dock="Top">
+            <DockPanel>
+                <Border DockPanel.Dock="Right" Background="#D9F4EF" CornerRadius="7" Padding="10,5">
+                    <TextBlock Text="關閉程式即清空" FontWeight="SemiBold" Foreground="#066653" FontSize="13"/>
+                </Border>
+                <TextBlock Text="排除清單" Style="{StaticResource Headline}"/>
+            </DockPanel>
+            <TextBlock Text="排除的檔案與資料夾仍會計入空間分析，但不列入清理預覽與試算。" TextWrapping="Wrap" Margin="0,8,0,16"/>
+            <TextBlock Text="輸入檔案或資料夾的完整路徑。資料夾會包含所有子目錄。" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            <DockPanel Margin="0,6,0,0">
+                <Button Name="AddPath" DockPanel.Dock="Right" Content="加入排除" Click="AddClick" Style="{StaticResource Main}" Margin="10,0,0,0"/>
+                <Border Background="White" BorderThickness="1" BorderBrush="#CBD7EB" CornerRadius="8" Padding="8,5">
+                    <TextBox Name="PathInput" BorderThickness="0" VerticalContentAlignment="Center" KeyDown="InputKey"
+                             AutomationProperties.Name="排除路徑" ToolTip="例如 C:\Temp\Logs"/>
+                </Border>
+            </DockPanel>
+            <TextBlock Name="Feedback" Margin="1,7,0,12" TextWrapping="Wrap" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+            <Button DockPanel.Dock="Right" Content="完成" IsCancel="True" Style="{StaticResource Main}" MinWidth="78"/>
+            <Button Name="RestorePath" DockPanel.Dock="Left" Content="解除所選排除" Click="RestoreClick" Style="{StaticResource Outline}"
+                    ToolTip="選取上方清單中的路徑後即可解除排除" ToolTipService.ShowOnDisabled="True"/>
+            <TextBlock Name="Summary" TextAlignment="Right" Style="{StaticResource Caption}" Margin="8,0,16,0"/>
+        </DockPanel>
+        <Border Style="{StaticResource Card}" Padding="9">
+            <Grid>
+                <ListBox Name="Entries" SelectionChanged="SelectEntry" AutomationProperties.Name="已排除路徑">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" ToolTip="{Binding}" TextWrapping="Wrap" Margin="9,11"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Name="Empty" Text="尚未排除任何路徑" Style="{StaticResource Caption}" HorizontalAlignment="Center"/>
+            </Grid>
+        </Border>
+    </DockPanel>
+</Window>
