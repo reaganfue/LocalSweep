@@ -149,10 +149,49 @@ internal static class FilesWindowChecks
             Enter("DupeMin","999999999999999");
             require(!Get<Button>("FindCopies").IsEnabled && groups.Items.Count==0 && copies.Items.Count==0,
                 "F10 threshold overflow rejected, old comparison invalidated");
+            Press("LargeTab");
+            large.SelectedItem=large.Items.Cast<IndexedFile>().Single(f=>f.Path==third);
+            require(((FilesPage)page).ReviewedTarget==null && !Get<Button>("ReviewSelected").IsEnabled,
+                "D19 threshold edit cannot release a known duplicate through large files");
+            Press("DupeTab");
             Enter("DupeMin","0");
             Press("FindCopies");
             await Wait();
             require(groups.Items.Count==2 && Read("DupeStatus").Contains("2.5 MiB"),"F10 lower threshold includes other group");
+            var firstGroup=groups.SelectedItem;
+            copies.SelectedIndex=0;
+            require(!Get<Button>("ReviewSelected").IsEnabled,"D19 no review before keeper is chosen");
+            Press("KeepCopy");
+            require(!Get<Button>("ReviewSelected").IsEnabled,"D19 cannot review the keeper");
+            copies.SelectedIndex=1;
+            require(Get<Button>("ReviewSelected").IsEnabled,"D19 another copy can be reviewed");
+            groups.SelectedIndex=1;
+            copies.SelectedIndex=0;
+            require(firstGroup!=groups.SelectedItem && copies.Items.Count==2 && !Get<Button>("ReviewSelected").IsEnabled,
+                "D19 each group has its own choice");
+            groups.SelectedIndex=0;
+            copies.SelectedIndex=1;
+            require(Get<Button>("ReviewSelected").IsEnabled,"D19 group retains its own keeper");
+            Enter("PreferFolder",Path.GetDirectoryName(third)!);
+            Press("PreferCopies");
+            copies.SelectedItem=copies.Items.Cast<IndexedFile>().Single(f=>f.Path==third);
+            require(!Get<Button>("ReviewSelected").IsEnabled && Read("Keeper").Contains(third),
+                "D19 prefer the only matching file in a folder");
+            var filesPage=(FilesPage)page;
+            require(filesPage.ReviewedTarget==null,"D19 keeper cannot be dispatched programmatically");
+            copies.SelectedItem=copies.Items.Cast<IndexedFile>().Single(f=>f.Path==first);
+            require(filesPage.ReviewedTarget is { } pair && pair.Path==first && pair.Reason.Contains(third),
+                "D19 review contains both paths");
+            require(filesPage.TryReviewedPath(first,out var actual) && actual?.Reason.Contains(third)==true &&
+                filesPage.TryReviewedPath(third,out var protectedCopy) && protectedCopy==null &&
+                filesPage.TryReviewedPath(Path.GetDirectoryName(third)!,out var parentTarget) && parentTarget==null &&
+                !filesPage.TryReviewedPath(other,out _),
+                "D19 cross-page review protects the keeper and its parent without blocking unrelated files");
+            Press("LargeTab");
+            large.SelectedItem=large.Items.Cast<IndexedFile>().Single(f=>f.Path==third);
+            require(filesPage.ReviewedTarget==null && !Get<Button>("ReviewSelected").IsEnabled,
+                "D19 large-file tab cannot bypass the keeper");
+            Press("DupeTab");
             save("duplicates10",win);
             groups.SelectedIndex=1;
             win.UpdateLayout();
@@ -213,6 +252,25 @@ internal static class FilesWindowChecks
             require(Read("FileStatus").Contains("取消") && map.Children.Count==0 &&
                 target.Text==root && bin.Calls.Count==0 && before.SequenceEqual(Snapshot()),
                 "L10 navigation cancels work, analysis keeps main target and files intact");
+            Press("LargeTab");
+            Enter("PathQuery","");
+            Press("Protection");
+            var roots=Get<ComboBox>("NoReadRoots");
+            roots.Text=photos;
+            Press("Protect");
+            try
+            {
+                Press("ScanFiles");
+                await Wait();
+                require(ProtectedPaths.NoRead(third) && large.Items.Count==5 && filesPage.ReviewedTarget==null,
+                    "C19 no-read folder UI applies to the new inventory");
+                roots.SelectedItem=photos;
+                Press("Unprotect");
+                require(large.Items.Count==0 && !ProtectedPaths.NoRead(third),
+                    "C19 lifting a manual block invalidates all stale rows");
+            }
+            finally { ProtectedPaths.RemoveNoRead(photos); }
+            await DuplicateGuardChecks.Threshold(photos,third,second,(name,ok)=>require(ok,name));
         }
         finally { win.Close(); }
     }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,16 +18,20 @@ internal static class ExtendedSearch
     }
 
     internal static IEnumerable<TargetSpec> Find(int mode,string root,bool system,bool media,CancellationToken stop,bool shaders=false)
+        =>Find(mode,root,system,media,stop,new ExtendedOptions(Shaders:shaders));
+
+    internal static IEnumerable<TargetSpec> Find(int mode,string root,bool system,bool media,CancellationToken stop,ExtendedOptions options)
     {
         var targets=mode switch
         {
-            0=>ExtendedRules.Clean(system,media,stop).Where(t=>shaders || t.Category!="顯示卡"),
-            1=>ExtendedRules.Projects(Scanner.LocalDirectory(root),stop),
+            0=>ExtendedRules.Clean(system,media,stop,options),
+            1=>ExtendedRules.Projects(Scanner.LocalDirectory(root),stop,options.Unity),
             2=>ExtendedRules.Installers(stop),
             _=>throw new ArgumentOutOfRangeException(nameof(mode))
         };
         var kind=mode==1 ? ReviewKind.Project : mode==2 ? ReviewKind.Installer : ReviewKind.Storage;
-        return targets.Select(t=>new TargetSpec(t.Path,t.Category,t.Reason,t.Directory,t.StillValid,kind,t.Hold,t.Recycled));
+        return targets.Select(t=>new TargetSpec(t.Path,t.Category,t.Reason,t.Directory,t.StillValid,kind,t.Hold,t.Recycled)
+            {InventoryBytes=t.InventoryBytes,Cost=t.Cost});
     }
 
     internal static IEnumerable<TargetSpec> Filter(IEnumerable<TargetSpec> items,Exclusions exclusions)
@@ -46,9 +51,24 @@ public partial class ExtendedWindow : Window
         public string Category=>spec.Category;
         public string Name=>System.IO.Path.GetFileName(Path);
         public bool Allowed=>spec.Hold==null;
-        public string Amount=>!Allowed ? "保留" : spec.Directory ? "整個目錄" : Size is long n ? Units.Format(n) : "待核對";
-        public string Detail=>$"{Path}\n{Category}　{spec.Reason} {spec.Hold}";
-        public long? Size {get;}=Bytes(spec);
+        public string? Cost=>!Allowed ? "僅查看" : spec.Cost;
+        public string Amount=>spec.InventoryBytes is long bytes ? Units.Format(bytes) :
+            !Allowed ? "保留" : spec.Directory ? "整個目錄" : Size is long n ? Units.Format(n) : "待核對";
+        public string Detail=>$"{Path}\n{Category}　{Cost}　{Amount}　{spec.Reason} {spec.Hold}";
+        public long? Size {get;}=spec.InventoryBytes ?? Bytes(spec);
+        internal string? GuideUrl=>Allowed ? null : Category switch
+        {
+            "Docker Desktop"=>"https://docs.docker.com/desktop/settings-and-maintenance/backup-and-restore/",
+            "WSL"=>"https://learn.microsoft.com/en-us/windows/wsl/disk-space",
+            "Ollama"=>"https://docs.ollama.com/faq",
+            "Hugging Face"=>"https://huggingface.co/docs/huggingface_hub/guides/manage-cache",
+            "Python pip"=>"https://pip.pypa.io/en/stable/topics/caching/",
+            "uv"=>"https://docs.astral.sh/uv/concepts/cache/",
+            "Conda"=>"https://docs.conda.io/projects/conda/en/latest/commands/clean.html",
+            "Node npm" or "Node npx"=>"https://docs.npmjs.com/cli/v11/commands/npm-cache",
+            "Rust Cargo"=>"https://doc.rust-lang.org/cargo/guide/cargo-home.html",
+            _=>null
+        };
         private static long? Bytes(TargetSpec spec)
         {
             try { return spec.Directory || spec.Hold!=null ? null : new FileInfo(spec.Path).Length; }
@@ -90,9 +110,11 @@ public partial class ExtendedWindow : Window
         Mode.SelectedIndex=items!=null ? 3 : initial;
         Mode.IsEnabled=items==null;
         Mode.SelectionChanged+=(_,_)=>Reset();
-        SystemScope.Click+=(_,_)=>Reset();
-        Media.Click+=(_,_)=>Reset();
-        Shaders.Click+=(_,_)=>Reset();
+        foreach (var option in new[]{SystemScope,Media,Shaders,Electron,NvidiaOta,AI,Packages,VirtualDisks,UnityLibrary})
+        {
+            option.Checked+=(_,_)=>Reset();
+            option.Unchecked+=(_,_)=>Reset();
+        }
         Root.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,_)=>Reset()));
         Reset();
         if(items!=null) Loaded+=(_,_)=>ScanClick(this,new RoutedEventArgs());
@@ -103,21 +125,25 @@ public partial class ExtendedWindow : Window
         all=[];
         selected=0;
         Detail.Text=Notice.Text="";
+        Guide.Visibility=Visibility.Collapsed;
+        if (SystemScope.IsChecked!=true) NvidiaOta.IsChecked=false;
         Hint.Text=Mode.SelectedIndex switch
         {
-            0=>"系統清理需管理員權限。遊戲媒體可能是唯一副本，請逐筆檢視。工具管理的資料只供參考。",
+            0=>"系統項目需管理員權限，NVIDIA OTA 另勾系統項目。遊戲媒體可能是唯一副本。模型、共用套件和虛擬磁碟僅供查看。",
             1=>"選擇專案根目錄，可從設定保存常用位置。整個目錄會一起移動，請停止編譯、同步及背景寫入。",
             2=>"預設下載資料夾第一層前 4,096 項中，最多列出 128 個建立及修改滿 14 天的 MSI，依大小排序。",
             _=>"只處理剛才指定的項目。請確認沒有私人文件，移動目錄前請先停止寫入。"
         };
-        Flags.Visibility=Mode.SelectedIndex==0 ? Visibility.Visible : Visibility.Collapsed;
-        Folders.Visibility=Mode.SelectedIndex==1 ? Visibility.Visible : Visibility.Collapsed;
+        Flags.Visibility=ExtraFlags.Visibility=Mode.SelectedIndex==0 ? Visibility.Visible : Visibility.Collapsed;
+        Folders.Visibility=UnityLibrary.Visibility=Mode.SelectedIndex==1 ? Visibility.Visible : Visibility.Collapsed;
         ApplyFilter();
     }
     private void Refresh()
     {
         bool idle=pending==null;
         CloseAction.IsEnabled=Scan.IsEnabled=Flags.IsEnabled=Folders.IsEnabled=Results.IsEnabled=Search.IsEnabled=idle;
+        UnityLibrary.IsEnabled=ExtraFlags.IsEnabled=Guide.IsEnabled=idle;
+        NvidiaOta.IsEnabled=SystemScope.IsChecked==true;
         Mode.IsEnabled=idle && fixedItems==null;
         Clear.IsEnabled=Select.IsEnabled=Export.IsEnabled=idle && all.Length!=0;
         Stop.IsEnabled=!idle;
@@ -138,7 +164,19 @@ public partial class ExtendedWindow : Window
         Refresh();
     }
     private void FilterChanged(object sender,TextChangedEventArgs e) {if(IsLoaded) ApplyFilter();}
-    private void ReadDetail(object sender,SelectionChangedEventArgs e) => Detail.Text=(Results.SelectedItem as Line)?.Detail ?? "";
+    private void ReadDetail(object sender,SelectionChangedEventArgs e)
+    {
+        var row=Results.SelectedItem as Line;
+        Detail.Text=row?.Detail ?? "";
+        Guide.Visibility=row?.GuideUrl!=null ? Visibility.Visible : Visibility.Collapsed;
+        Guide.ToolTip=row?.GuideUrl;
+    }
+    private void GuideClick(object sender,RoutedEventArgs e)
+    {
+        if(pending!=null || Results.SelectedItem is not Line {GuideUrl:{} url}) return;
+        try { Process.Start(new ProcessStartInfo(url){UseShellExecute=true})?.Dispose(); }
+        catch(Exception){ Notice.Text="無法開啟瀏覽器。請手動查閱 "+url; }
+    }
     private void SelectClick(object sender,RoutedEventArgs e) { foreach(var row in visible) row.Selected=true; }
     private void ClearClick(object sender,RoutedEventArgs e) { foreach(var row in all) row.Selected=false; }
     private void ClosingWindow(object? sender,CancelEventArgs e)
@@ -149,7 +187,7 @@ public partial class ExtendedWindow : Window
     }
     private void StopClick(object sender,RoutedEventArgs e)=>pending?.Cancel();
     private void ExportClick(object sender,RoutedEventArgs e) =>
-        ArchiveWindow.SaveJson(this,all.Select(r=>new {r.Path,r.Category,r.Size,r.Selected,r.Allowed,r.Detail}).ToArray());
+        ArchiveWindow.SaveJson(this,all.Select(r=>new {r.Path,r.Category,r.Size,r.Cost,r.Selected,r.Allowed,r.Detail}).ToArray());
 
     private async void ScanClick(object sender,RoutedEventArgs e)
     {
@@ -157,7 +195,10 @@ public partial class ExtendedWindow : Window
         Reset();
         int mode=Mode.SelectedIndex;
         string path=Root.Text;
-        bool system=SystemScope.IsChecked==true,media=Media.IsChecked==true,shaders=Shaders.IsChecked==true;
+        bool system=SystemScope.IsChecked==true,media=Media.IsChecked==true;
+        var options=new ExtendedOptions(Shaders:Shaders.IsChecked==true,Packages:Packages.IsChecked==true,
+            AI:AI.IsChecked==true,Electron:Electron.IsChecked==true,Nvidia:NvidiaOta.IsChecked==true,
+            VirtualDisks:VirtualDisks.IsChecked==true,Unity:UnityLibrary.IsChecked==true);
         using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(30));
         pending=stop;
         Refresh();
@@ -165,7 +206,7 @@ public partial class ExtendedWindow : Window
         try
         {
             var rows=await Task.Run(()=>ExtendedSearch.Filter(fixedItems ??
-                ExtendedSearch.Find(mode,path,system,media,stop.Token,shaders),excluded).Select(spec=>
+                ExtendedSearch.Find(mode,path,system,media,stop.Token,options),excluded).Select(spec=>
                 {
                     stop.Token.ThrowIfCancellationRequested();
                     return new Line(spec,value=>{selected+=value?1:-1; Refresh();});

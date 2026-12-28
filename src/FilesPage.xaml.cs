@@ -14,15 +14,19 @@ internal sealed partial record IndexedFile
 {
     public string Name => System.IO.Path.GetFileName(Path);
     public string Amount => Units.Format(Size);
-    public string ModifiedText => "修改時間  "+Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
+    public string ModifiedText => "修改時間  "+Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")+
+        (ProtectedPaths.InventoryOnly(Path) ? "　·　僅供盤點" : "");
     public string Detail => $"{Path}\n{Size:N0} 位元組　{ModifiedText}";
 }
 
 public partial class FilesPage : UserControl
 {
-    private sealed record GroupLine(DuplicateGroup Group,int Number)
+    // WPF tracks selection by item identity. Changing the keeper must never change the row's hash.
+    private sealed class GroupLine(DuplicateGroup group,int number)
     {
-        public string Label => $"第 {Number:N0} 組　{Group.Files.Length:N0} 份";
+        internal DuplicateGroup Group {get;}=group;
+        internal IndexedFile? Keep {get;set;}
+        public string Label => $"第 {number:N0} 組　{Group.Files.Length:N0} 份";
         public string Summary => $"每份 {Units.Format(Group.Size)}\n重複 {Units.Format(Group.RedundantBytes)}";
         public string Detail => $"每組保留一份計算，重複 {Group.RedundantBytes:N0} 位元組。";
     }
@@ -35,6 +39,10 @@ public partial class FilesPage : UserControl
     private bool resumeFilter;
     private bool initialized;
     private readonly Stack<string> parents=new();
+    private readonly Dictionary<IndexedFile,GroupLine> membership=[];
+    // A new threshold invalidates approvals, never the known duplicates of this inventory.
+    private readonly HashSet<string> duplicatePaths=new(StringComparer.OrdinalIgnoreCase);
+    internal string[] DuplicatePaths=>duplicatePaths.ToArray();
 
     public FilesPage()
     {
@@ -42,6 +50,11 @@ public partial class FilesPage : UserControl
         LargeMin.TextChanged+=(_,_)=>RefreshLarge();
         PathQuery.TextChanged+=(_,_)=>RefreshLarge();
         DupeMin.TextChanged+=(_,_)=>ResetComparison();
+        LargeList.SelectionChanged+=(_,_)=>RefreshActions();
+        CopyList.SelectionChanged+=(_,_)=>RefreshActions();
+        PreferFolder.TextChanged+=(_,_)=>RefreshActions();
+        NoReadRoots.SelectionChanged+=(_,_)=>RefreshActions();
+        NoReadRoots.ItemsSource=ProtectedPaths.NoReadRoots;
         ResetScan();
         RefreshActions();
     }
@@ -91,6 +104,9 @@ public partial class FilesPage : UserControl
     }
 
     private void RootChanged(object sender,TextChangedEventArgs e)
+        => InvalidateResults();
+
+    internal void InvalidateResults()
     {
         Stop();
         ResetScan();
@@ -103,6 +119,7 @@ public partial class FilesPage : UserControl
         LargePane.Visibility=Visible(sender==LargeTab);
         DupePane.Visibility=Visible(sender==DupeTab);
         MapPane.Visibility=Visible(sender==MapTab);
+        RefreshActions();
     }
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
@@ -116,10 +133,103 @@ public partial class FilesPage : UserControl
 
     internal IndexedFile? ReviewedFile => active!=null || filtering!=null ? null :
         (LargePane.IsVisible ? LargeList.SelectedItem : DupePane.IsVisible ? CopyList.SelectedItem : null) as IndexedFile;
+    internal TargetSpec? ReviewedTarget
+    {
+        get
+        {
+            if(ReviewedFile is not {} file || ProtectedPaths.NoRead(file.Path) ||
+                ProtectedPaths.InventoryOnly(file.Path)) return null;
+            if(membership.TryGetValue(file,out var line)) return line.Group.Review(file,line.Keep);
+            return LargePane.IsVisible && !duplicatePaths.Contains(file.Path) ? MainWindow.AnalyzeTarget(file) : null;
+        }
+    }
+
+    // A handled path with no target is protected. Only unrelated rows may use the ordinary analysis flow.
+    internal bool TryReviewedPath(string path,out TargetSpec? selected)
+    {
+        selected=null;
+        if(ProtectedPaths.NoRead(path) || ProtectedPaths.InventoryOnly(path)) return true;
+        foreach(var (file,line) in membership)
+        {
+            if(!Scanner.Within(file.Path,path)) continue;
+            if(file.Path==path && active==null) selected=line.Group.Review(file,line.Keep);
+            return true;
+        }
+        return duplicatePaths.Any(known=>Scanner.Within(known,path));
+    }
+
+    private void ProtectionClick(object sender,RoutedEventArgs e)
+    {
+        ProtectionPanel.Visibility=Visible(!ProtectionPanel.IsVisible);
+        if(ProtectionPanel.IsVisible) NoReadRoots.Focus();
+    }
+
+    private void ProtectClick(object sender,RoutedEventArgs e)
+    {
+        if(ProtectedPaths.AddNoRead(NoReadRoots.Text) is {} error)
+        {
+            FileStatus.Text=error;
+            return;
+        }
+        UpdateProtection("已加入禁讀目錄。");
+    }
+
+    private void UnprotectClick(object sender,RoutedEventArgs e)
+    {
+        if(NoReadRoots.SelectedItem is not string path) return;
+        ProtectedPaths.RemoveNoRead(path);
+        UpdateProtection("已解除手動禁讀。同步目錄仍會略過。");
+    }
+
+    private void UpdateProtection(string message)
+    {
+        NoReadRoots.ItemsSource=ProtectedPaths.NoReadRoots;
+        NoReadRoots.Text="";
+        InvalidateResults();
+        FileStatus.Text=message+$"本次使用期間有 {NoReadRoots.Items.Count:N0} 條手動禁讀路徑，請重新掃描。";
+    }
+
+    private void KeepClick(object sender,RoutedEventArgs e)
+    {
+        if(CopyList.SelectedItem is not IndexedFile file || !membership.TryGetValue(file,out var line)) return;
+        line.Keep=file;
+        RefreshActions();
+    }
+
+    private void PreferClick(object sender,RoutedEventArgs e)
+    {
+        var paths=new Exclusions();
+        if(paths.Add(PreferFolder.Text) is {} error)
+        {
+            DupeStatus.Text=error;
+            return;
+        }
+        int changed=0;
+        foreach(var line in GroupList.Items.Cast<GroupLine>())
+        {
+            var matches=line.Group.Files.Where(file=>paths.Matches(Path.GetDirectoryName(file.Path)!)).Take(2).ToArray();
+            if(matches.Length!=1) continue;
+            line.Keep=matches[0];
+            changed++;
+        }
+        DupeStatus.Text=$"已指定 {changed:N0} 組保留檔。零份或多份符合的群組維持原設定，請逐組核對。";
+        RefreshActions();
+    }
+
     private void RefreshActions()
     {
         bool busy=active!=null;
-        ReviewSelected.IsEnabled=!busy;
+        var line=GroupList.SelectedItem as GroupLine;
+        Keeper.Text=line==null ? "" : line.Keep is {} keep ? "本組保留　"+keep.Path : "本組尚未指定保留檔";
+        KeepCopy.IsEnabled=!busy && line!=null && CopyList.SelectedItem is IndexedFile file && file!=line.Keep;
+        PreferCopies.IsEnabled=!busy && line!=null && !string.IsNullOrWhiteSpace(PreferFolder.Text);
+        PreferFolder.IsEnabled=Protection.IsEnabled=ProtectionPanel.IsEnabled=!busy;
+        Unprotect.IsEnabled=NoReadRoots.SelectedItem!=null;
+        ReviewSelected.IsEnabled=ReviewedTarget!=null;
+        ReviewSelected.ToolTip=ReviewSelected.IsEnabled ? "另行演練及確認，只處理所選的一份檔案。" :
+            ReviewedFile is {} chosen && ProtectedPaths.InventoryOnly(chosen.Path) ? "虛擬磁碟與模型僅供盤點。" :
+            DupePane.IsVisible || ReviewedFile is {} other && duplicatePaths.Contains(other.Path)
+                ? "請在重複檔案清單指定保留檔，再選取同組另一份。" : "請從大型或重複檔案清單選取檔案。";
         FileRoot.IsEnabled=ChooseRoot.IsEnabled=LargeTab.IsEnabled=DupeTab.IsEnabled=MapTab.IsEnabled=!busy;
         LargeMin.IsEnabled=PathQuery.IsEnabled=DupeMin.IsEnabled=!busy;
         ScanFiles.Visibility=Visible(!busy);
@@ -134,6 +244,7 @@ public partial class FilesPage : UserControl
     private void ResetScan()
     {
         inventory=null;
+        duplicatePaths.Clear();
         FileStatus.Foreground=(Brush)FindResource("Muted");
         FileStatus.Text=Ready;
         RefreshLarge();
@@ -144,6 +255,7 @@ public partial class FilesPage : UserControl
 
     private void ResetComparison()
     {
+        membership.Clear();
         GroupList.ItemsSource=CopyList.ItemsSource=null;
         DupeStatus.Text=Minimum(DupeMin)==null ? InvalidMinimum :
             inventory==null ? "請先掃描本機資料夾。" :
@@ -178,7 +290,14 @@ public partial class FilesPage : UserControl
             {
                 var result=await DuplicateFinder.FindAsync(inventory!,Minimum(DupeMin)!.Value,progress,token);
                 token.ThrowIfCancellationRequested();
-                GroupList.ItemsSource=result.Groups.Select((group,i)=>new GroupLine(group,i+1)).ToArray();
+                var lines=result.Groups.Select((group,i)=>new GroupLine(group,i+1)).ToArray();
+                foreach(var line in lines)
+                    foreach(var file in line.Group.Files)
+                    {
+                        membership.Add(file,line);
+                        duplicatePaths.Add(file.Path);
+                    }
+                GroupList.ItemsSource=lines;
                 if (result.Groups.Length>0) GroupList.SelectedIndex=0;
                 status.Text=result.Groups.Length==0 ? "未找到內容相同的檔案。" :
                     $"{result.Groups.Length:N0} 組　重複 {Units.Format(result.RedundantBytes)}（每組扣除一份）";
@@ -210,7 +329,7 @@ public partial class FilesPage : UserControl
                                      NotSupportedException or OverflowException or System.Security.SecurityException)
         {
             status.Text=compare ? "比對失敗，請檢查存取權限並重新掃描。" :
-                "無法掃描，請確認本機資料夾的完整路徑與讀取權限，避開連結或網路磁碟。";
+                "無法掃描，請確認本機路徑與讀取權限，避開禁讀、同步、離線、連結或網路磁碟。";
         }
         finally
         {
@@ -248,13 +367,17 @@ public partial class FilesPage : UserControl
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             finally
             {
-                if (filtering==request) filtering=null;
+                if (filtering==request) { filtering=null; RefreshActions(); }
             }
         }
     }
 
-    private void GroupChanged(object sender,SelectionChangedEventArgs e) =>
+    private void GroupChanged(object sender,SelectionChangedEventArgs e)
+    {
+        CopyList.SelectedIndex=-1;
         CopyList.ItemsSource=(GroupList.SelectedItem as GroupLine)?.Group.Files;
+        RefreshActions();
+    }
 
     private void ShowFolder(string? path)
     {

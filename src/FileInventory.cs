@@ -12,8 +12,7 @@ internal sealed partial record IndexedFile(string Path,long Size,DateTime Modifi
 
 internal sealed class FileInventory
 {
-    // RECALL_ON_OPEN and RECALL_ON_DATA_ACCESS may be present without Offline.
-    internal const FileAttributes Skip=Scanner.Skip|(FileAttributes)(0x00040000|0x00400000);
+    internal const FileAttributes Skip=Scanner.Skip;
 
     private sealed class Folder(string path)
     {
@@ -41,6 +40,7 @@ internal sealed class FileInventory
 
     internal static bool AllowedFolder(string path)
     {
+        if (ProtectedPaths.NoRead(path)) return false;
         var chain=new Stack<DirectoryInfo>();
         for (DirectoryInfo? d=new(path);d!=null;d=d.Parent) chain.Push(d);
         foreach (var folder in chain)
@@ -49,7 +49,7 @@ internal sealed class FileInventory
             var mask=folder.Parent==null ? Skip & ~FileAttributes.System : Skip;
             if ((File.GetAttributes(folder.FullName) & mask)!=0) return false;
         }
-        return true;
+        return !ProtectedPaths.SyncFolder(path);
     }
 
     internal static bool ReadFailure(Exception e) =>
@@ -86,7 +86,7 @@ internal sealed class FileInventory
                     }
                     try
                     {
-                        if ((entry.Attributes & Skip)!=0)
+                        if ((entry.Attributes & Skip)!=0 || ProtectedPaths.NoRead(entry.FullName))
                         {
                             Skipped++;
                             folder.Status="partial";

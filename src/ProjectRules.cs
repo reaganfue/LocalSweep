@@ -12,7 +12,7 @@ internal static partial class ProjectRules
     private static readonly HashSet<string> Artifacts=new(StringComparer.OrdinalIgnoreCase)
     {
         "node_modules","vendor",".venv","venv","__pycache__",".pytest_cache","target","build","dist",
-        ".next",".nuxt",".turbo",".parcel-cache","bin","obj",".gradle"
+        ".next",".nuxt",".turbo",".parcel-cache","bin","obj",".gradle","Library"
     };
     private static readonly HashSet<string> Omit=new(StringComparer.OrdinalIgnoreCase)
     {
@@ -39,7 +39,8 @@ internal static partial class ProjectRules
             "requirements.txt" or "pyproject.toml" or "setup.py" or "cmakelists.txt" ||
             file.Extension.ToLowerInvariant() is ".csproj" or ".fsproj" or ".vbproj" or ".sln");
 
-    internal static IEnumerable<ExtendedTarget> Scan(string root,CancellationToken token)
+    internal static IEnumerable<ExtendedTarget> Scan(string root,CancellationToken token,bool unity=false,
+        Func<string,bool>? syncFolder=null)
     {
         token.ThrowIfCancellationRequested();
         var roots=RuleRoots.Current;
@@ -66,30 +67,44 @@ internal static partial class ProjectRules
                         if (ProjectMarker(file)) project=true;
                         if (file.Extension.Equals(".log",Ignore)) candidates.Add(file);
                     }
+                    else if (item.Name.Equals("Library",Ignore))
+                    {
+                        if (unity && UnityFolders(next.Path)) candidates.Add(item);
+                    }
                     else if (Artifacts.Contains(item.Name)) candidates.Add(item);
                     else if (next.Depth<4 && !Omit.Contains(item.Name)) pending.Push((item.FullName,next.Depth+1));
                 }
             }
             catch (Exception e) when (ExtendedRules.ReadFailure(e)) { continue; }
-            if (!project || FileIdentity.Read(next.Path,directory:true) is not { } projectId) continue;
+            if (candidates.Count==0 || FileIdentity.Read(next.Path,directory:true) is not { } projectId) continue;
             foreach (var item in candidates)
             {
                 token.ThrowIfCancellationRequested();
                 var path=item.FullName;
                 var directory=item is DirectoryInfo;
+                bool library=directory && item.Name.Equals("Library",Ignore);
+                if (!project && !library) continue;
                 if (FileIdentity.Read(path,directory:directory) is not { } id) continue;
-                var target=new Artifact(root,rootId,next.Path,projectId,path,id,directory);
+                var target=new Artifact(root,rootId,next.Path,projectId,path,id,directory,syncFolder);
                 var hold=target.Block(processes,token);
-                yield return new(path,"開發專案",directory
+                string? cost=item.Name.ToLowerInvariant() switch
+                {
+                    "node_modules" or "vendor" or ".venv" or "venv"=>"須下載",
+                    "__pycache__" or ".pytest_cache"=>"離線重建",
+                    _=>directory ? "重建耗時" : null
+                };
+                yield return new(path,"開發專案",library
+                    ? "Unity Library。請先關閉編輯器並備份，整個目錄會一起移動。重新匯入素材、下載套件與編譯可能耗時。"
+                    : directory
                     ? "將整個產物資料夾一併回收。請確認沒有手動修改，之後可能需要網路重新安裝相依套件或建置。"
                     : "專案直屬記錄檔，疑難排解時可能仍需要。",directory,
-                    ()=>hold==null && target.Block(new(ProcessPaths),CancellationToken.None)==null,hold);
+                    ()=>hold==null && target.Block(new(ProcessPaths),CancellationToken.None)==null,hold){Cost=cost};
             }
         }
     }
 
     private sealed record Artifact(string Root,FileIdentity RootId,string Project,FileIdentity ProjectId,
-        string Target,FileIdentity TargetId,bool Directory)
+        string Target,FileIdentity TargetId,bool Directory,Func<string,bool>? SyncFolder)
     {
         internal string? Block(Lazy<string[]?> processes,CancellationToken token)
         {
@@ -99,17 +114,37 @@ internal static partial class ProjectRules
                     !Project.Equals(Path.GetDirectoryName(Target),Ignore) || FileIdentity.Read(Root,directory:true)!=RootId ||
                     FileIdentity.Read(Project,directory:true)!=ProjectId || FileIdentity.Read(Target,directory:Directory)!=TargetId)
                     return Unknown;
-                var markers=new DirectoryInfo(Project).EnumerateFiles().Where(ProjectMarker)
-                    .Where(f=>FileIdentity.Inspect(f.FullName)!=null).Select(f=>f.Name)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                if (markers.Count==0 || !Kind(markers)) return Unsupported;
+                bool library=Directory && Path.GetFileName(Target).Equals("Library",Ignore);
+                if (library)
+                {
+                    if (!UnityFolders(Project) || !UnityProject()) return Unsupported;
+                }
+                else
+                {
+                    var markers=new DirectoryInfo(Project).EnumerateFiles().Where(ProjectMarker)
+                        .Where(f=>FileIdentity.Inspect(f.FullName)!=null).Select(f=>f.Name)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (markers.Count==0 || !Kind(markers)) return Unsupported;
+                }
                 if (processes.Value is not { Length:>0 } snapshot) return Unknown;
+                if (library && (NamesPath(snapshot,Project) || snapshot.Any(s=>s.EndsWith(@"\Unity.exe",Ignore))))
+                    return "請先關閉 Unity 編輯器及使用此專案的程式。";
                 if (NamesPath(snapshot,Target)) return "其他程序正在使用這個路徑，請關閉後重新掃描。";
                 if (!Untracked(Project,Target)) return "受版本控制或無法核對追蹤狀態，已保留。";
                 return InspectTree(token);
             }
-            catch (Exception e) when (ExtendedRules.ReadFailure(e) || e is JsonException or InvalidOperationException)
+            catch (Exception e) when (ExtendedRules.ReadFailure(e) || e is JsonException or InvalidOperationException or InvalidDataException)
             { return Unknown; }
+        }
+
+        private bool UnityProject()
+        {
+            var temp=Path.Combine(Project,"Temp");
+            if (Exists(temp) && (!ExtendedRules.Folder(temp) || Exists(Path.Combine(temp,"UnityLockfile")))) return false;
+            string version=ReadMarker(Path.Combine(Project,@"ProjectSettings\ProjectVersion.txt"));
+            if (!Regex.IsMatch(version,@"(?m)^m_EditorVersion: [0-9]{4}\.[0-9]+\.[0-9]+[abfp][0-9]+\r?$")) return false;
+            using var doc=JsonDocument.Parse(ReadMarker(Path.Combine(Project,@"Packages\manifest.json")));
+            return doc.RootElement.TryGetProperty("dependencies",out var items) && items.ValueKind==JsonValueKind.Object;
         }
 
         private static string ReadMarker(string path)
@@ -169,9 +204,12 @@ internal static partial class ProjectRules
                 if (++count>250000 || (item.Attributes&(FileInventory.Skip|FileAttributes.ReadOnly))!=0 ||
                     item.Name.EndsWith('.') || item.Name.EndsWith(' ') || ExtendedRules.Personal(item) ||
                     ProtectedPaths.Contains(path,guard) ||
+                    item is DirectoryInfo && !ExtendedRules.CanDescend(path,SyncFolder) ||
                     item.Name.Equals(".idea",Ignore) || !Free(path,item is DirectoryInfo)) return Unknown;
                 if (item is DirectoryInfo dir)
                 {
+                    if (kind=="library" && path!=Target && !UnityGenerated(Path.GetRelativePath(Target,path),true))
+                        return Unsupported;
                     // A single valid module cannot vouch for an arbitrary sibling.
                     // Validate each direct package, including @scope/package.
                     if (kind=="node_modules" && path!=Target)
@@ -196,6 +234,7 @@ internal static partial class ProjectRules
                 if (FileIdentity.Read(path)==null) return Unknown;
                 string relative=Path.GetRelativePath(Target,path).ToLowerInvariant();
                 string ext=item.Extension.ToLowerInvariant();
+                if (kind=="library" && !UnityGenerated(relative,false)) return Unsupported;
                 if (kind=="node_modules" && !relative.Contains('\\') &&
                     relative is not (".package-lock.json" or ".modules.yaml" or ".yarn-integrity" or ".pnpm-workspace-state-v1.json"))
                     return Unsupported;
@@ -209,6 +248,7 @@ internal static partial class ProjectRules
                 if (kind is "venv" or ".venv" && relative is @"scripts\python.exe" or @"bin\python") executable=true;
                 signature|=kind switch
                 {
+                    "library"=>relative is "artifactdb" or "sourceassetdb",
                     "vendor"=>relative is @"composer\installed.json" or @"composer\installed.php" or "modules.txt" or "autoload.php",
                     "venv" or ".venv"=>relative=="pyvenv.cfg",
                     "__pycache__"=>item.Name.Contains(".cpython-",Ignore) && ext==".pyc",
@@ -230,5 +270,25 @@ internal static partial class ProjectRules
             }
             return signature && (kind is not ("venv" or ".venv") || executable) ? null : Unsupported;
         }
+    }
+
+    private static bool UnityFolders(string project) => new[]{"Assets","ProjectSettings","Packages"}
+        .All(name=>ExtendedRules.Folder(Path.Combine(project,name)));
+
+    // Never let a recognizable database justify arbitrary adjacent source, assets or backups.
+    private static bool UnityGenerated(string relative,bool directory)
+    {
+        string[] parts=relative.ToLowerInvariant().Split('\\');
+        if (parts.Length==1 && !directory) return parts[0] is "artifactdb" or "sourceassetdb" or
+            "artifactdb-lock" or "sourceassetdb-lock" or "libraryformatversion.txt" or "assetimportstate" or
+            "buildplayersettings.asset" or "editoronlyscriptingassemblies.json" or "lastscenemanagersetup.txt" or
+            "playerdatacache.asset" or "buildsettings.asset";
+        if (parts[0]=="artifacts")
+            return directory ? parts.Length==1 || parts.Length==2 && parts[1].Length==2 && parts[1].All(char.IsAsciiHexDigit)
+                : parts.Length==3 && parts[2].Length==32 && parts[2].All(char.IsAsciiHexDigit);
+        if (parts[0] is not ("scriptassemblies" or "shadercache" or "statecache" or "burstcache" or
+            "buildcache" or "il2cppbuildcache" or "beecache")) return false;
+        return directory || Path.GetExtension(parts[^1]) is ".dll" or ".pdb" or ".cache" or ".bin" or
+            ".dat" or ".shadercache" or ".hash" or ".obj" or ".res" or ".info";
     }
 }

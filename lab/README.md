@@ -1,36 +1,84 @@
-# 離線客體驗證
+# Windows 11 離線客體驗證
 
-這組腳本驗證 Windows Shell、Windows Installer 和系統維護的實際結果。一般測試、建置與 GitHub Actions 不會啟動虛擬機。不要在實體主機上執行 `LabStart.ps1` 或 `LocalSweep.GuestProbe.exe`。
+## 先核對現場
 
-## 前置條件
+一般建置不啟動虛擬機。請勿在實體主機啟動 `LabStart.ps1` 或 GuestProbe。主機只負責檢查檔案、準備光碟與接收序列輸出。請將評估媒體、應答檔、客體密碼、序列記錄與虛擬磁碟留在受控的本機目錄。
 
-使用已安裝的 VMware Workstation、PowerShell 7、專案 SDK 和可用的硬體虛擬化。取得授權後從 [Microsoft 評估中心](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025) 下載 Windows Server 2025 x64 英文 ISO，使用 Standard Evaluation Desktop Experience 的映像索引 2。本次測試媒體為 8,152,356,864 位元組，SHA-256 為 `7B052573BA7894C9924E3E87BA732CCD354D18CB75A883EFA9B900EA125BFD51`。這是本機下載後計算的識別值，沒有另行取得發行者公布的摘要。媒體變更時先查明來源、索引與條款。
+先讀取本機 `artifacts/Windows11Lab.md` 和 `artifacts/Windows11Lab.json`。兩者留在本機，不隨原始碼發布。以登記為準，遺失或衝突時檢查現場，禁止自行補建。查看現有客體、`setup.log` 和 `attempt.lock`。已經有指定客體時，不要再呼叫 `New-Lab.ps1`。安裝中斷應先檢查目前的客體、啟動裝置及安裝畫面。**每台客體只接受一次完整測試預約。** 下方列出兩種須保留原始失敗證據的補測條件。 沒有完整測試回執或出現失敗時，不自動重試、不新建替代客體。若需再次測試，先釐清原因及授權。
 
-虛擬機使用 4 GB 記憶體、4 個虛擬處理器與一個 48 GB 動態配置的全新虛擬磁碟。請預留約 30 GB 空間並監看用量，動態磁碟容量上限高於預估實際占用。客體中只接入安裝或測試光碟和獨立的序列輸出檔，停用網路、USB、共用資料夾、剪貼簿與拖放。請勿接入實體磁碟、既有虛擬機、VMware Tools 或私人資料。安裝回應檔含一次性客體本機密碼，所有 `artifacts` 內容均留在本機，不要分享客體磁碟、ISO、回應檔或完整日誌。
+以 PowerShell 7 從儲存庫根目錄執行。以下示例中的磁碟、路徑及識別碼須對應實際受控環境。使用 VMware Workstation 16.2 的工作站入口啟動，以便建立實驗性虛擬 TPM。客體需符合 Windows 11 硬體要求，啟用 UEFI、安全開機、TPM 2.0、4 個虛擬 CPU 和 4 GB 記憶體。使用專屬的 72 GB 稀疏虛擬磁碟。容量按使用量增長。禁止掛接實體磁碟、共用資料夾、網路、USB、剪貼簿、拖放及 VMware Tools。機名以 LS 開頭。只有該機的 C 槽 LocalSweepLab 允許執行破壞性案例。
 
-## 執行
-
-先依主 README 以代號 `candidate1` 執行 `Build.ps1 -Package`。接受對應評估授權後才可使用以下參數。腳本只會建立新機，不接收現成 VMX。安裝過程會重新開機，請等待本次機名的 `setup.log` 出現 `READY` 並確認客體自行關機。
+### 先做唯讀盤點
 
 ```powershell
-pwsh -NoProfile -File .\lab\New-Lab.ps1 -Iso .\artifacts\server-lab-100\server2025.iso -IsoHash 7B052573BA7894C9924E3E87BA732CCD354D18CB75A883EFA9B900EA125BFD51 -AcceptServerEvaluation -Start
+. ./lab/LabHardware.ps1
+$binding = Get-RegisteredLab
+if (!$binding) { throw 'Check local registration before any action' }
+Get-LabResources $binding.LabRoot | Format-Table Machine,System,State,DiskBytes,Media
 ```
 
-記下輸出的 `LS` 開頭機名。用該機名取代以下的 `<machine>`。第二步會核對封裝和兩份單檔程式中的產品組件，透過唯讀光碟送入同批 MSI 及測試程式。測試程式以真實應用清單核對產品碼。只對本次新裝的 LocalSweep 使用靜默選項，並檢查退出碼、登錄與安裝檔。這不涵蓋使用者手動操作的解除安裝畫面或其他軟體。
+這會同時檢查指定實驗室及本專案 `artifacts` 裡的客體目錄，列出原始安裝來源、虛擬磁碟檔案總長度、安裝與預約狀態。與 VMware 畫面核對時，同一個目錄的多個 VMX 可能使用同一組磁碟。偵測到既有 Windows 11 或無法識別的實驗室時，建立腳本會先停止。舊 Server 安裝不能當作 Windows 11。結束時應分列必須保存的回執、可沿用的映像與不再需要的磁碟，取得授權後才清理。不可因一次測試結束就刪除另一台仍掛載的媒體。
+
+## 媒體與套件
+
+- 經授權的 [Microsoft Windows 11 Enterprise LTSC 2024 評估版](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) 英文 x64，組建 26100.1742，索引 1。此批原始 ISO 長 5,112,850,432 位元組，本機 SHA-256 為 `67CEC5865EAA037A72DDC633A717A10A2BED50778862267223DDB9C60EF5DA68`。此值用於識別此次下載，沒有另取得廠商公布的同版雜湊。
+- 基線使用 `artifacts/build-v1805/release/LocalSweep-1.0.0-win-x64.msi`，SHA-256 為 `702DD2D099489F6171B0571EA411AEFFDDA99F88906994F859D8B6F2FBAE8526`。這是歷史候選包，重建無法代替。
+- 第三方樣本為 [7-Zip 26.06 x64 官方 MSI](https://github.com/ip7z/7zip/releases/tag/26.06)，檔名 `7z2606-x64.msi`，放在 LabRoot 根目錄，SHA-256 為 `6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F`。只在隔離客體安裝及解除安裝。
+- 本批目錄為 `artifacts/build-<BuildId>/release`，包含 1.0.1 的 ZIP、MSI、manifest.json、SHA256SUMS.txt。使用同批 `app`。若來自 CI，先比對核准的摘要及四個檔案，從原 ZIP 完整解壓到該批全新的 `app`，並核對同一版本的原始碼。不得為測試重建主程式或 MSI。若主程式、測試程式中的組件不一致，腳本會拒絕啟動。
+
+## 僅限首次建置全新客體
+
+只有尚無客體、已獲授權建立且已確認評估條件時才執行下面一段。沿用已下載的 ISO。`-UnattendedBoot` 會另建本機開機副本，選用該映像內微軟提供的 `efisys_noprompt.bin`，不修改原 ISO，也不略過硬體檢查。原檔和副本合計約 10.23 GB。其他映像版本不得沿用此參數。
 
 ```powershell
-pwsh -NoProfile -File .\lab\Invoke-Lab.ps1 -Machine <machine> -BuildId candidate1 -Start
+$lab = 'D:\LocalSweepLab-example'
+$hash = '67CEC5865EAA037A72DDC633A717A10A2BED50778862267223DDB9C60EF5DA68'
+./lab/New-Lab.ps1 -LabRoot $lab -Iso "$lab\Win11LTSC.iso" -IsoHash $hash -AcceptClientEvaluation -UnattendedBoot -Start
 ```
 
-### 客體內的驗收範圍
+## 沿用同一客體實測
 
-1. 在新機安裝同批 MSI，回讀產品碼、九檔及摘要，驗證離線視窗。傳統入口只擷取參數。真實解除安裝走批次入口的正式身分檢查與回讀，執行時僅對這份 MSI 附加安靜模式、禁止重啟及日誌參數。
-2. 驗證不可讀和鎖定、單檔、第一筆完成後取消、同名衝突及 100 檔的實際回收與復原。另在客體的 Windows 暫存目錄建立一個逾期範例，在使用者暫存目錄建立獨立的 node_modules。比對原路徑、回執、內容與復原後 SHA-256。
-3. 檢查即時狀態和磁碟健康。使用客體的固定 PowerShell 指令刷新 DNS，驗證回傳格式與筆數。只對客體唯一系統卷執行最佳化，核對退出碼、磁碟身分及健康狀態。這些檢查無法量化效能提升。未實際執行 SFC、ARP、額外 SSD 的 ReTrim 或 Windows Update 安裝。
-4. 分析一個客體專用的個人檔案。將唯讀媒體上的同批 MSI 複製為 15 天前的下載樣本。兩者透過對應的實際辨識規則分別回收與復原，並比對內容。
+安裝時先核對同一台已登記的虛擬機、獨立稀疏磁碟、原始設定及開機媒體。若本機已有 `disk-observation.json`，請保留原檔，核對交接紀錄上的摘要。僅在首次安裝且尚未記錄時，由下列程序讀取使用中的 19 個磁碟分檔，建立一次性觀察檔。勿把本機摘要當作第三方簽證。
 
-### 驗證回執
+```powershell
+. ./lab/LabHardware.ps1
+$binding = Get-RegisteredLab
+$work = Join-Path $binding.LabRoot $binding.Machine
+$record = Get-ClientDiskObservation | ConvertTo-Json -Depth 4
+$stream = [IO.File]::Open("$work\disk-observation.json",'CreateNew','Write')
+try { $stream.Write([Text.Encoding]::UTF8.GetBytes($record)) } finally { $stream.Dispose() }
+Get-FileHash -LiteralPath "$work\disk-observation.json"
+```
 
-這批驗收要求完整並依序排列的 26 行記錄。系統暫存測試另記錄 Shell 路徑是否只有上層目錄大小寫不同，兩種情況都必須確認檔案及父目錄身分。可先在主機執行 `pwsh -NoProfile -File .\tests\LabChecks.ps1`，僅用合成資料測試拒絕遺漏、換序、錯碼和不同機器的回執。真實測試只在上述客體內。
+安裝完成後須有 `setup.log` 的 ISOLATED 和 READY，並等待客體自行關機。以下命令僅供已授權的受控測試。不要對暫停中、安裝未完成或已經測試過的客體執行。
 
-客體會在本機暫存目錄新建測試資料，透過正式掃描、試算和 Windows Shell 實作測試鎖定、權限拒絕、單檔回收復原、取消、同名拒絕覆寫和批次操作。測試檔會留在隔離磁碟。客體關機後執行 `pwsh -NoProfile -File .\lab\Test-Lab.ps1 -Machine <machine> -BuildId candidate1` 驗證該次回執，再讀取 `artifacts\<machine>\<run>.log`，每行必須有本次機名與執行編號，核對 MSI 摘要、單檔回收與復原的兩筆原始回呼碼、每個步驟及結尾 `COMPLETE`。失敗訊息以 UTF-8 的 Base64 保留，避免序列埠遺失中文字元。沒有完整回執就維持結果不明，請先確認虛擬機、原位置、回收筒與安裝狀態。標準流程在主機和客體各有獨占鎖，每台客體只接受一次實測，改用新的執行編號仍不可重送。不要移除鎖或重送同一批操作。評估客體的結果不代表 Windows 11 實機或其他原則設定。
+```powershell
+. ./lab/LabHardware.ps1
+$binding = Get-RegisteredLab
+$lab = $binding.LabRoot
+$machine = $binding.Machine
+$build = 'v2201'
+# 先核對原機關機、VMware 退出記錄、19 個分檔和磁碟來源。
+# 兩個值分別取自先前保存的觀察檔摘要及本次正常關機後核准的描述檔摘要。
+$observation = '<verified-observation-sha256>'
+$descriptor = '<verified-stopped-descriptor-sha256>'
+./lab/Invoke-Lab.ps1 -LabRoot $lab -Machine $machine -BuildId $build -ObservationHash $observation -DescriptorHash $descriptor -Start
+# 待測試客體關機後，只讀取證據
+./lab/Test-Lab.ps1 -LabRoot $lab -Machine $machine -BuildId $build
+```
+
+若 7-Zip 安裝尚未開始便出現 Windows Installer 參數說明，須保留首次回執及鎖檔。只在已核對同一機器、原本套件、失敗原因及正常關機後，才可在授權下以 `-ContinueThird` 指定原執行 ID，並提供兩個已核對的磁碟摘要和 `-StoppedReceiptHash` 指定的停機後原回執摘要。若安裝說明視窗使結束訊息缺失，須核實逾時原文及客體完全停機，僅供補測，不推定首次程序正常結束。這個例外只允許在前 12 行全部符合、第三方安裝逾時且客體內未留下安裝證據時，單次接續第三方案例與其後測項。不得重送已完成的升級及移除。以 `Test-Lab.ps1` 加 `-Supplement` 分別核對兩份回執，分段結果不符合正式發布的單次完整回執要求。
+
+若第二段已完成系統暫存復原，但專案樣本在根目錄檢查被拒絕，須另核對第二份完整原始回執、停機及客體內的解除安裝證據。這個情況只可接續專案、分析與安裝檔三案。以 `-ContinueProject` 指定第二次執行識別碼及 `-ProjectStopHash` 指定第二份回執摘要，同時提供原來的 `-ContinueThird`、`-StoppedReceiptHash` 和本次核對過的磁碟摘要。每段使用不同的主客體鎖。僅用下列唯讀指令核對已存在的分段結果。
+
+```powershell
+. ./lab/LabHardware.ps1
+$binding = Get-RegisteredLab
+./lab/Test-Lab.ps1 -LabRoot $binding.LabRoot -Machine $binding.Machine -BuildId v2201 -Supplement
+```
+
+本機 1.0.1 未簽章候選包在同一台離線 Windows 11 Enterprise LTSC 評估機，分三段完成測項。保留兩次中斷及第三段完成的原始紀錄。客體顯示授權到期。DNS 快取筆數前後均為零。以上結果限這次環境與套件，不能用於單次正式發布驗收。
+
+測試前檢查私有磁碟、原本的虛擬硬體、封裝與組件。建立唯一執行紀錄後，備份原 VMX，沿用同一路徑、TPM 和虛擬磁碟，只更換唯讀光碟和序列輸出。測試輸出必須依序出現 33 行，機名、執行 ID、整批清單摘要、MSI、基線及第三方檔案均須相符。升級後驗證九個檔案、舊版降級遭拒、GUI、移除本工具、第三方解除安裝和殘留復原、鎖定與權限、單筆、取消、衝突及百筆回收復原。另驗證客體的磁碟健康、DNS、磁碟最佳化、系統暫存、專案、分析及安裝檔。這些結果不延伸至其他系統版本、其他軟體或其他套件批次。
+
+`Test-Lab.ps1` 未指定 LabRoot 時只讀取過去的 Windows Server 2025 回執，無法作為 Windows 11 證據。發布時將已核對的 Windows 11 完整序列記錄由維護者轉成 Base64，交給獨立審批的發布流程。未簽章、缺項、換檔或未核准的批次均不得發布。

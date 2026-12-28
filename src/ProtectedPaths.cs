@@ -2,7 +2,7 @@ using System.IO;
 
 namespace LocalSweep;
 
-internal static class ProtectedPaths
+internal static partial class ProtectedPaths
 {
     private static readonly HashSet<string> Trees=new(StringComparer.OrdinalIgnoreCase)
     {
@@ -31,7 +31,8 @@ internal static class ProtectedPaths
 
     internal static bool IsSensitiveTree(string path)
     {
-        if(Scanner.Within(path,AppContext.BaseDirectory) || path.Split('\\').Any(Trees.Contains)) return true;
+        if(NoRead(path) || InventoryOnly(path) || Scanner.Within(path,AppContext.BaseDirectory) ||
+            path.Split('\\').Any(Trees.Contains)) return true;
         string bounded=path+"\\";
         return ProtectedSegments.Any(part=>bounded.Contains(part,StringComparison.OrdinalIgnoreCase));
     }

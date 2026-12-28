@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: windows-2025
+    runs-on: ${{ github.event_name == 'push' && vars.LOCALSWEEP_SIGNING_RUNNER || 'windows-2025' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -16,6 +16,8 @@ jobs:
           persist-credentials: false
       - name: Run core, WPF and smoke checks and verify both packages
         id: checks
+        env:
+          SIGNER: ${{ github.event_name == 'push' && vars.LOCALSWEEP_SIGNER || '' }}
         shell: pwsh
         run: |
           # Personal-file previews require a fixture inside the runner's profile.
@@ -31,7 +33,10 @@ jobs:
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected build revision' }
           ./tests/ReleaseChecks.ps1
           ./tests/LabChecks.ps1
-          ./Build.ps1 -Package -BuildId ci
+          ./tests/Win11Checks.ps1
+          $options=@{}
+          if ($env:SIGNER) { $options.SigningThumbprint=$env:SIGNER }
+          ./Build.ps1 -Package -BuildId ci @options
           ./packaging/Test-Release.ps1 -Directory ./artifacts/build-ci/release
           "release_dir=$((Resolve-Path -LiteralPath ./artifacts/build-ci/release).Path)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

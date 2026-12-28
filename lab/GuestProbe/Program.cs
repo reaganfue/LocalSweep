@@ -8,7 +8,7 @@ using System.Text.Json;
 using LocalSweep;
 using Microsoft.Win32;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly string Media=Path.GetPathRoot(AppContext.BaseDirectory)!;
     private static readonly string Run=Environment.GetEnvironmentVariable("LOCALSWEEP_GUEST_RUN") ?? "";
@@ -25,6 +25,7 @@ internal static class Program
 
     private static async Task<int> Main()
     {
+        string? prior=null, projectPrior=null;
         try
         {
             Require(Guid.TryParseExact(Run,"N",out _) && new DriveInfo(Media) is
@@ -41,11 +42,36 @@ internal static class Program
             string? edition=Registry.GetValue(key,"EditionID",null) as string;
             string? build=Registry.GetValue(key,"CurrentBuildNumber",null) as string;
             Console.WriteLine($"EDITION {edition} BUILD {build}");
-            Require(edition=="ServerStandardEval" && build=="26100","Unexpected OS");
-            File.Open(@"C:\LocalSweep-Probe.lock",FileMode.CreateNew).Dispose();
+            Require(edition=="EnterpriseSEval" && build=="26100","Unexpected OS");
+            const string probeLock=@"C:\LocalSweep-Probe.lock";
+            if (File.Exists(Media+"prior.txt"))
+            {
+                prior=File.ReadAllText(Media+"prior.txt");
+                var priorRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LocalSweep");
+                Require(Guid.TryParseExact(prior,"N",out _) && prior!=Run && File.Exists(probeLock) &&
+                    File.Exists(@"C:\LocalSweep-"+prior+".lock") && File.Exists(@"C:\"+prior+"-uninstall.log") &&
+                    !File.Exists(@"C:\"+prior+"-third-install.log") &&
+                    (!Directory.Exists(priorRoot) || !Directory.EnumerateFileSystemEntries(priorRoot).Any()) &&
+                    AppsWindows.Services().ProductName(UpgradeClient.Product)==null,"Prior state does not match");
+                const string thirdLock=@"C:\LocalSweep-Probe-Third.lock";
+                if (File.Exists(Media+"project-prior.txt"))
+                {
+                    projectPrior=File.ReadAllText(Media+"project-prior.txt");
+                    Require(Guid.TryParseExact(projectPrior,"N",out _) && projectPrior!=Run && projectPrior!=prior &&
+                        File.Exists(thirdLock) && File.Exists(@"C:\LocalSweep-"+projectPrior+".lock") &&
+                        File.Exists(@"C:\"+projectPrior+"-third-uninstall.log") &&
+                        AppsWindows.Services().ProductName("{23170F69-40C1-2702-2606-000001000000}")==null,
+                        "Third-party uninstall not confirmed");
+                    File.Open(@"C:\LocalSweep-Probe-Project.lock",FileMode.CreateNew).Dispose();
+                }
+                else File.Open(thirdLock,FileMode.CreateNew).Dispose();
+            }
+            else File.Open(probeLock,FileMode.CreateNew).Dispose();
         }
         catch { return 77; }
 
+        try { VerifyMedia(); }
+        catch(Exception error) { Console.WriteLine("FAIL BATCH "+error.Message); return 78; }
         int failures=0;
         async Task Check(string label,Func<Task> test)
         {
@@ -57,7 +83,22 @@ internal static class Program
                     Convert.ToBase64String(Encoding.UTF8.GetBytes(error.Message)));
             }
         }
-        await Check("MSI",InstallAndRemove);
+        if (prior==null) await Check("MSI",InstallAndRemove);
+        else
+        {
+            var digest=Hash(Media+"LocalSweep-1.0.1-win-x64.msi");
+            Require(digest==File.ReadAllText(Media+"msi.sha256"),"MSI changed");
+            Console.WriteLine("MSI "+digest);
+            if (projectPrior!=null)
+            {
+                Console.WriteLine("CONTINUE PROJECT "+projectPrior);
+                return await FinishChecks();
+            }
+            Console.WriteLine("CONTINUE THIRD "+prior);
+        }
+        if (failures!=0) return failures;
+        await Check("THIRD",ThirdParty);
+        if (failures!=0) return failures;
         await Check("LOCK-ACL",Refusals);
         await Check("RECYCLE-RESTORE",async ()=>
         {
@@ -104,12 +145,17 @@ internal static class Program
         Console.WriteLine("PASS OPTIMIZE "+optimized.Evidence);
         await Check("SYSTEM",()=>Extended(false));
         if(failures!=0) return failures;
-        await Check("PROJECT",()=>Extended(true));
-        if(failures!=0) return failures;
-        await Check("ANALYSIS",()=>Personal(false));
-        if(failures!=0) return failures;
-        await Check("INSTALLER",()=>Personal(true));
-        return failures;
+        return await FinishChecks();
+
+        async Task<int> FinishChecks()
+        {
+            await Check("PROJECT",()=>Extended(true));
+            if(failures!=0) return failures;
+            await Check("ANALYSIS",()=>Personal(false));
+            if(failures!=0) return failures;
+            await Check("INSTALLER",()=>Personal(true));
+            return failures;
+        }
     }
 
     private static async Task Personal(bool installer)
@@ -123,7 +169,7 @@ internal static class Program
         if(installer)
         {
             using(var copy=File.Open(path,FileMode.CreateNew,FileAccess.Write))
-            using(var source=File.OpenRead(Media+"LocalSweep-1.0.0-win-x64.msi")) source.CopyTo(copy);
+            using(var source=File.OpenRead(Media+"LocalSweep-1.0.1-win-x64.msi")) source.CopyTo(copy);
             File.SetCreationTimeUtc(path,DateTime.UtcNow.AddDays(-15));
             File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-15));
             spec=ExtendedSearch.Find(2,"",false,false,stop.Token).Single(s=>s.Path==path);
@@ -151,7 +197,7 @@ internal static class Program
 
     private static async Task Extended(bool project)
     {
-        var temp=project ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)+@"\Temp"
+        var temp=project ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
             : Environment.GetFolderPath(Environment.SpecialFolder.Windows)+@"\Temp";
         var folder=Path.Combine(Scanner.LocalDirectory(temp),"LocalSweep-"+Run+"-"+Guid.NewGuid().ToString("N"));
         Require(!Directory.Exists(folder),"Unexpected fixture");
@@ -202,40 +248,45 @@ internal static class Program
             $"Restore {result.Rows[0].Result.State} {bin.LastItemStatus:X8} {result.Rows[0].Result.Note}");
     }
 
-    private static async Task RunInstaller(ProcessStartInfo start,string action)
+    private static async Task RunInstaller(ProcessStartInfo start,string action,int expectedExit=0)
     {
-        start.ArgumentList.Add("/qn");
-        start.ArgumentList.Add("/norestart");
-        start.ArgumentList.Add("/l*v");
-        start.ArgumentList.Add(@"C:\"+Run+"-"+action+".log");
+        if (action!="third-install")
+        {
+            start.ArgumentList.Add("/qn");
+            start.ArgumentList.Add("/norestart");
+            start.ArgumentList.Add("/l*v");
+            start.ArgumentList.Add(@"C:\"+Run+"-"+action+".log");
+        }
         using var child=Process.Start(start) ?? throw new IOException("No process");
         await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(4));
         Console.WriteLine($"{action} exit={child.ExitCode}");
-        Require(child.ExitCode==0,action+" did not succeed");
+        Require(child.ExitCode==expectedExit,action+" did not succeed");
     }
 
     private static async Task InstallAndRemove()
     {
-        string package=Media+"LocalSweep-1.0.0-win-x64.msi";
+        string package=Media+"LocalSweep-1.0.1-win-x64.msi";
         string digest=Hash(package);
         Require(digest==File.ReadAllText(Media+"msi.sha256"),"MSI changed");
         Console.WriteLine("MSI "+digest);
         using var json=JsonDocument.Parse(File.ReadAllText(Media+"manifest.json"));
         var manifest=json.RootElement;
         var code=Guid.ParseExact(manifest.GetProperty("productCode").GetString()!,"B").ToString("B").ToUpperInvariant();
-        Require(manifest.GetProperty("version").GetString()=="1.0.0","version");
+        Require(manifest.GetProperty("version").GetString()=="1.0.1" && code==UpgradeClient.Product,"version");
         var services=AppsWindows.Services();
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LocalSweep");
         var before=services.Read(default);
         Require(!Directory.Exists(root) && before.Errors==0 && !before.Items.Any(x=>x.Name=="LocalSweep" ||
             x.Key.Equals(code,StringComparison.OrdinalIgnoreCase)) && services.ProductName(code)==null,"Existing install");
-        var setup=new ProcessStartInfo(Installer){UseShellExecute=false};
-        setup.ArgumentList.Add("/i");
-        setup.ArgumentList.Add(package);
-        await RunInstaller(setup,"install");
+        string old=Media+"LocalSweep-1.0.0-win-x64.msi";
+        const string oldCode="{3255D127-6CDC-4BE4-A182-5A5614F5D44D}";
+        await RunInstaller(Setup(old),"baseline");
+        Require(services.Read(default).Items.Single(x=>x.Key==oldCode).Version=="1.0.0" &&
+            services.ProductName(oldCode)=="LocalSweep" && File.Exists(Path.Combine(root,"LocalSweep.exe")),"No baseline");
+        await RunInstaller(Setup(package),"upgrade");
         var inventory=services.Read(default);
         var selected=inventory.Items.Single(x=>x.Key.Equals(code,StringComparison.OrdinalIgnoreCase));
-        Require(selected is {Name:"LocalSweep",WindowsInstaller:true,Version:"1.0.0",Hive:RegistryHive.LocalMachine,
+        Require(selected is {Name:"LocalSweep",WindowsInstaller:true,Version:"1.0.1",Hive:RegistryHive.LocalMachine,
             View:RegistryView.Registry64} && services.ProductName(code)==selected.Name,"Invalid registration");
         var expected=manifest.GetProperty("files").EnumerateArray().Select(item=>
         {
@@ -247,6 +298,16 @@ internal static class Program
         Require(expected.Length==9 && Directory.GetFiles(root,"*",SearchOption.AllDirectories).Order()
             .SequenceEqual(expected.Order(),StringComparer.OrdinalIgnoreCase),"Installed set");
         Console.WriteLine("PASS INSTALLED-HASHES-9 "+code);
+        Require(services.ProductName(oldCode)==null && !inventory.Items.Any(x=>x.Key==oldCode),"Old registration");
+        await RunInstaller(Setup(old),"downgrade",1603);
+        var log=File.ReadAllText(@"C:\"+Run+"-downgrade.log");
+        Require(log.Contains("NEWERPRODUCT") && log.Contains("A newer LocalSweep version is already installed."),
+            "Installer did not confirm the downgrade block");
+        Require(services.ProductName(oldCode)==null && services.Read(default).Presence(selected)==AppPresence.Present &&
+            manifest.GetProperty("files").EnumerateArray().All(entry=>
+                Hash(Path.Combine(root,entry.GetProperty("path").GetString()!))==entry.GetProperty("sha256").GetString()),
+            "Downgrade altered installation");
+        Console.WriteLine("PASS UPGRADE");
         using (var app=Process.Start(new ProcessStartInfo(Path.Combine(root,"LocalSweep.exe")){UseShellExecute=false})!)
         {
             for(int i=0;i<100 && !app.HasExited && app.MainWindowHandle==0;i++) { await Task.Delay(300); app.Refresh(); }
@@ -278,8 +339,8 @@ internal static class Program
             guarded.Launch(start);
             await removal!;
         }
-        Require(!await RemovalService.RemoveGuestMsiAsync(code,"1.0.0",false,Dispatch,default) && removal==null,"Unexpected dispatch");
-        Require(await RemovalService.RemoveGuestMsiAsync(code,"1.0.0",true,Dispatch,default) && removal!=null,"MSI transition unverified");
+        Require(!await RemovalService.RemoveGuestMsiAsync(code,"1.0.1",false,Dispatch,default) && removal==null,"Unexpected dispatch");
+        Require(await RemovalService.RemoveGuestMsiAsync(code,"1.0.1",true,Dispatch,default) && removal!=null,"MSI transition unverified");
         Require(services.Read(default).Presence(selected)==AppPresence.Missing && services.ProductName(code)==null &&
             expected.All(path=>!File.Exists(path)) && (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any()),
             "Registration or installed content remains");

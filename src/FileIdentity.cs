@@ -31,6 +31,7 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
 
     internal static IndexedFile? Inspect(string path)
     {
+        if(ProtectedPaths.NoRead(path) || (File.GetAttributes(path)&FileInventory.Skip)!=0) return null;
         const uint readAttributes=0x80;
         using var handle=CreateFileW(@"\\?\"+path,readAttributes,FileShare.ReadWrite|FileShare.Delete,
             IntPtr.Zero,FileMode.Open,OpenReparsePoint|OpenNoRecall,IntPtr.Zero);
@@ -58,7 +59,8 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
     internal static FileStream OpenIndexed(IndexedFile file)
     {
         const uint read=0x80000000,sequentialScan=0x08000000;
-        if (!FileInventory.AllowedFolder(Path.GetDirectoryName(file.Path)!) || Inspect(file.Path)!=file)
+        if (ProtectedPaths.InventoryOnly(file.Path) || !FileInventory.AllowedFolder(Path.GetDirectoryName(file.Path)!) ||
+            Inspect(file.Path)!=file)
             throw new IOException("檔案自掃描後已變更。");
         var handle=CreateFileW(@"\\?\"+file.Path,read,FileShare.Read,IntPtr.Zero,FileMode.Open,
             OpenReparsePoint|OpenNoRecall|sequentialScan,IntPtr.Zero);
@@ -86,17 +88,21 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
 
     internal static bool Available(string path)
     {
-        const uint read=0x80000000, openReparsePoint=0x00200000;
-        using var handle=CreateFileW(path,read,FileShare.None,IntPtr.Zero,FileMode.Open,openReparsePoint,IntPtr.Zero);
+        if(ProtectedPaths.NoRead(path) || ProtectedPaths.InventoryOnly(path) ||
+            (File.GetAttributes(path)&FileInventory.Skip)!=0 ||
+            ProtectedPaths.SyncFolder(Path.GetDirectoryName(path)!)) return false;
+        const uint read=0x80000000;
+        using var handle=CreateFileW(path,read,FileShare.None,IntPtr.Zero,FileMode.Open,OpenReparsePoint|OpenNoRecall,IntPtr.Zero);
         return !handle.IsInvalid && GetFileInformationByHandle(handle,out var info) &&
             (info.Attributes & (Scanner.Skip|FileAttributes.Directory|FileAttributes.ReadOnly))==0;
     }
 
     internal static FileIdentity? Read(string path, Candidate? expected=null, bool directory=false)
     {
+        if(ProtectedPaths.NoRead(path)) return null;
         const uint readAttributes=0x80, openReparsePoint=0x00200000, backupSemantics=0x02000000;
         using var handle=CreateFileW(path,readAttributes, FileShare.ReadWrite|FileShare.Delete, IntPtr.Zero,
-            FileMode.Open,openReparsePoint | (directory ? backupSemantics : 0), IntPtr.Zero);
+            FileMode.Open,openReparsePoint | OpenNoRecall | (directory ? backupSemantics : 0), IntPtr.Zero);
         if (handle.IsInvalid || !GetFileInformationByHandle(handle,out var info) ||
             info.Attributes.HasFlag(FileAttributes.Directory)!=directory ||
             (info.Attributes & Scanner.Skip)!=0 || (!directory && info.Links!=1)) return null;

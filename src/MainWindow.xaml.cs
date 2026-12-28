@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     {
         AppsView.EnableWindows();
         LoadPreferences();
+        Loaded+=(_,_)=>RefreshHealth();
     }
 
     public MainWindow(Scanner scanner) : this(scanner,null) { }
@@ -39,6 +40,9 @@ public partial class MainWindow : Window
         this.scanner = scanner;
         InitializeComponent();
         Viewport.Fit(this);
+        VersionLabel.Text="LocalSweep   v"+UpgradeClient.Current;
+        Health.Text="未知";
+        Closed+=(_,_)=>healthCheck?.Cancel();
         AppsView.PreviewRequested+=PreviewResidue;
         AppsView.Advanced.Click+=AdvancedClick;
         FilesView.ReviewSelected.Click+=ReviewUsage;
@@ -48,6 +52,9 @@ public partial class MainWindow : Window
         History.RestoreOne.Click += ConfirmRestore;
         History.RestoreAll.Click += ConfirmRestore;
         History.OpenBin.Click += OpenRecycleBin;
+        History.Remeasure.Click += MeasureAgain;
+        History.Remeasure.IsEnabled=bin!=null;
+        if (bin==null) History.Remeasure.ToolTip="目前沒有可用的量測服務。";
         History.StartHere.Click += (_,_)=>ShowPage(Page.Home);
         Simulation.ReviewAction.Click += (_,_) => ShowPage(review.CurrentReview.Entries.Length==0 ? Page.Preview : Page.Review);
         Width = Math.Min(Width,SystemParameters.WorkArea.Width);
@@ -89,7 +96,32 @@ public partial class MainWindow : Window
         if (initial) Target.Text = drive.Root;
     }
 
-    private void RefreshDrives(object sender,RoutedEventArgs e) => LoadDrives();
+    private void RefreshDrives(object sender,RoutedEventArgs e)
+    {
+        LoadDrives();
+        if (recycleBin is WindowsRecycleBin) RefreshHealth();
+    }
+
+    private CancellationTokenSource? healthCheck;
+    private async void RefreshHealth()
+    {
+        healthCheck?.Cancel();
+        using var request=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        healthCheck=request;
+        Health.Text="量測中…";
+        try
+        {
+            var sample=await StatusSampler.SnapshotAsync(request.Token);
+            if (healthCheck!=request) return;
+            Health.Text=sample.HealthScore is int score ? $"{score} / 100　·　{sample.CollectedAt:HH:mm}" : "未知";
+            Health.ToolTip=sample.HealthBasis+"\n"+string.Join("\n",sample.Warnings);
+        }
+        catch (Exception)
+        {
+            if (healthCheck==request) {Health.Text="未知";Health.ToolTip="未能完整讀取系統狀態，請重新整理或前往即時監控。";}
+        }
+        finally { if (healthCheck==request) healthCheck=null; }
+    }
 
     private void DriveSelected(object sender,SelectionChangedEventArgs e)
     {
@@ -151,7 +183,7 @@ public partial class MainWindow : Window
         if (active!=null || OwnedWindows.Count!=0) return;
         var next=sender==NavFiles ? Page.Files : sender==NavApps ? Page.Apps :
             sender == NavHome ? Page.Home : sender == NavAnalysis ? Page.Analysis :
-            sender == NavHistory ? Page.History :
+            sender == NavHistory || sender == StepResults ? Page.History :
             sender == NavSimulation || sender == GoSimulation ? Page.Simulation :
             sender == NavReview || sender == GoReview ? Page.Review : Page.Preview;
         if (next==current && next is Page.Files or Page.Apps) return;
@@ -168,22 +200,29 @@ public partial class MainWindow : Window
         if (current==Page.Files && page!=Page.Files) FilesView.Stop();
         current = page;
         bool busy = active != null;
-        foreach (var nav in new[]{NavHome,NavAnalysis,NavPreview,NavReview,NavSimulation,NavHistory,NavFiles,NavApps}) nav.Tag = null;
-        var tab = page switch { Page.Home => NavHome, Page.Analysis => NavAnalysis, Page.Preview => NavPreview,
-            Page.Simulation => NavSimulation, Page.History => NavHistory, Page.Files=>NavFiles, Page.Apps=>NavApps, _ => NavReview };
+        foreach (var nav in Navigation.Children.OfType<Button>()) nav.Tag=null;
+        var tab = page switch { Page.Home=>NavHome, Page.Analysis or Page.Files=>NavFiles, Page.History=>NavHistory,
+            Page.Apps=>NavApps, _=>NavPreview };
         tab.Tag = "active";
-        Heading.Text = page switch { Page.Home => "磁碟概覽", Page.Analysis => "空間分析", Page.Review => "清理複核",
-            Page.Simulation => "清理試算", Page.History => "清理紀錄", Page.Apps=>"應用程式", Page.Files=>"檔案分析", _ => "清理預覽" };
+        Workflow.Visibility=VisibleIf(!busy && page is Page.Home or Page.Preview or Page.Review or Page.Simulation);
+        StepPreview.Tag=page==Page.Preview ? "active" : null;
+        NavReview.Tag=page==Page.Review ? "active" : null;
+        NavSimulation.Tag=page==Page.Simulation ? "active" : null;
+        SettingsLinks.Visibility=VisibleIf(!busy && page==Page.History);
+        Safety.Visibility=VisibleIf(page!=Page.History);
+        NavAnalysis.Visibility=VisibleIf(!busy && page is Page.Files or Page.Preview or Page.Home);
+        Heading.Text = page switch { Page.Home => "首頁總覽", Page.Analysis => "空間分析 · 掃描摘要", Page.Review => "智慧清理 · 核對",
+            Page.Simulation => "智慧清理 · 演練與確認", Page.History => "紀錄與設定", Page.Apps=>"應用程式", Page.Files=>"空間分析", _ => "智慧清理" };
         Subtitle.Text = page switch
         {
-            Page.Home => "深層掃描會另查專案快取與舊安裝檔。",
+            Page.Home => "快速掃描只查一般候選。完整掃描含深層與空間分析。",
             Page.Apps => "查看已安裝的桌面程式，透過 Windows 解除安裝，或檢查疑似殘留的快取。",
             Page.Files => "探索目錄與重複檔案。需要移動時請另行核對所選項目。",
             Page.Analysis => "依占用空間排序。雙擊資料夾可掃描下一層。",
             Page.Review => "核對全部勾選項目的檔案屬性。容量依掃描時的大小試算，不會刪除檔案。",
             Page.Simulation => "先執行唯讀演練，再檢查清單。確認後才會將檔案移至資源回收筒。",
-            Page.History => "本次開啟期間的回收與復原報告。關閉後可從 Windows 資源回收筒復原。",
-            _ => "點選分類名稱篩選檔案。勾選只影響可選項目，暫停原因請見明細。"
+            Page.History => "本次回收與復原報告。歷史僅供查閱，無法用於復原。",
+            _ => "預設一般掃描。可勾選深層掃描，或另查專案與安裝包。"
         };
         Home.Visibility = VisibleIf(!busy && page == Page.Home);
         Analysis.Visibility = VisibleIf(!busy && page == Page.Analysis);
@@ -202,11 +241,29 @@ public partial class MainWindow : Window
         CompareReview.ToolTip = canCompare ? "重新掃描相同範圍，可選擇保留相符的勾選。" : "請先完成一次有清理預覽的掃描。";
         BusyPanel.Visibility = VisibleIf(busy);
         Navigation.IsEnabled = Toolbar.IsEnabled = !busy;
-        StartScan.IsEnabled = !string.IsNullOrWhiteSpace(Target.Text);
+        StartScan.IsEnabled = QuickScan.IsEnabled = FullScan.IsEnabled = !string.IsNullOrWhiteSpace(Target.Text);
+        const string missingPath="請先輸入完整的本機路徑或選擇資料夾。";
+        StartScan.ToolTip=StartScan.IsEnabled ? "依深層掃描選項分析路徑及清理候選。" : missingPath;
+        QuickScan.ToolTip=QuickScan.IsEnabled ? "只掃描目前路徑內的一般清理候選，略過磁碟分析。" : missingPath;
+        FullScan.ToolTip=FullScan.IsEnabled ? "深層掃描目前路徑，並計算空間占用。仍須另行確認清理。" : missingPath;
         ScanLabel.Text = result == null ? "開始掃描" : "重新掃描";
         Up.Visibility = VisibleIf(page != Page.Home && chosenRoot != null && Directory.GetParent(chosenRoot) != null);
         NoticeText.Text = busy ? null : message;
         Notice.Visibility = VisibleIf(Toolbar.Visibility==Visibility.Visible && !string.IsNullOrEmpty(NoticeText.Text));
+        if (!busy && page==Page.Home)
+        {
+            if (result?.Preview is {} preview)
+            {
+                RecentResult.Text=$"{(preview.Deep ? "深層" : "一般")}　{review.Rows.Length:N0} 項 · {Units.Format(review.Total)}";
+                RecentResult.ToolTip=chosenRoot+"\n已扣除目前排除的候選，包含僅分析和暫停項目。";
+            }
+            else if (string.IsNullOrEmpty(RecentResult.Text)) RecentResult.Text="尚無候選結果";
+            if (History.Batches.Items.OfType<ExecutionReport>().FirstOrDefault() is {} last)
+            {
+                RecentAction.Text=$"{(last.Restoring ? "復原" : "回收")} {Units.Format(last.Amount)} · 可用 {DriveReading.Change(last.Difference)}";
+                RecentAction.ToolTip=last.Label+"\n"+last.Space.Summary;
+            }
+        }
         if (!busy && page == Page.Analysis) ShowAnalysis();
         if (!busy && page == Page.Preview) ShowPreview();
         if (!busy && page == Page.Review) ShowReview();
@@ -226,6 +283,13 @@ public partial class MainWindow : Window
         Start();
     }
     private void ScanClick(object sender,RoutedEventArgs e) => Start();
+    private void DashboardScan(object sender,RoutedEventArgs e)
+    {
+        if (!Available || current!=Page.Home || !StartScan.IsEnabled) return;
+        DeepMode.IsChecked=sender==FullScan;
+        ShowPage(Page.Preview);
+        Start(previewOnly:sender==QuickScan);
+    }
     private void UpClick(object sender,RoutedEventArgs e)
     {
         if (chosenRoot != null && Directory.GetParent(chosenRoot) is { } parent) Start(parent.FullName);
@@ -259,7 +323,7 @@ public partial class MainWindow : Window
         BusyTime.Text = $"{action}   ·   已耗時 {(int)elapsed.Elapsed.TotalSeconds:N0} 秒";
     }
 
-    private async void Start(string? path = null)
+    private async void Start(string? path = null,bool previewOnly=false)
     {
         if (active != null) return;
         var next = current == Page.Preview ? Page.Preview : Page.Analysis;
@@ -271,7 +335,7 @@ public partial class MainWindow : Window
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(request.Token,timeout.Token);
         active = request;
         message = null;
-        BusyTitle.Text = "正在分析空間與清理候選";
+        BusyTitle.Text = previewOnly ? "正在快速掃描一般清理候選" : "正在分析空間與清理候選";
         BusyProgress.IsIndeterminate = true;
         CancelScan.Content = "取消掃描";
         CancelScan.IsEnabled = true;
@@ -281,7 +345,7 @@ public partial class MainWindow : Window
         ShowPage(current);
         try
         {
-            var batch = await scanner.ScanAsync(target,linked.Token,DeepMode.IsChecked==true);
+            var batch = await scanner.ScanAsync(target,linked.Token,DeepMode.IsChecked==true,previewOnly);
             linked.Token.ThrowIfCancellationRequested();
             if (active != request) return;
             chosenRoot = Scanner.LocalDirectory(target);
@@ -331,8 +395,23 @@ public partial class MainWindow : Window
             simulating ? "正在停止演練…" : comparing ? "正在停止比較…" : checking ? "正在停止核對…" : "正在停止掃描…";
         active?.Cancel();
     }
+    private bool exitApproved;
+    internal string ExitWarning()
+    {
+        var changes=archive.Compare(review.ExcludedPaths);
+        var notes=new List<string>();
+        if (changes.Dirty) notes.Add(changes.Description+"。關閉後會失去未儲存的排除變更。可先至「紀錄與設定」儲存快照。");
+        if (History.Outstanding() is {Length:>0} outstanding) notes.Add(outstanding);
+        return notes.Count==0 ? "" : string.Join("\n\n",notes)+"\n\n";
+    }
     private void OnClosing(object? sender,CancelEventArgs e)
     {
+        if (!executing && !exitApproved && recycleBin is WindowsRecycleBin && ExitWarning() is {Length:>0} warning)
+        {
+            if (MessageBox.Show(this,warning+"確定要關閉 LocalSweep？","關閉前請核對",MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) { e.Cancel=true;return; }
+            exitApproved=true;
+        }
         if (current==Page.Apps) AppsView.Stop();
         if (current==Page.Files) FilesView.Stop();
         if (active == null) return;
@@ -363,6 +442,7 @@ public partial class MainWindow : Window
         var rows = large ? disk?.Large : disk?.Items;
         UsageList.ItemsSource = rows;
         UsageEmpty.Text = result == null ? "請先選擇路徑，再按「開始掃描」。" :
+            disk==null && result.DiskError==null ? "快速掃描略過磁碟分析。按「重新掃描」取得本層占用。" :
             disk == null || disk.Status == "unavailable" ? "目前沒有可用的分析結果。" :
             large ? "這個範圍沒有引擎列出的大型檔案。" :
             disk.Status == "partial" ? "沒有可讀的項目。" : "這個資料夾沒有列出的項目。";
@@ -465,7 +545,7 @@ public partial class MainWindow : Window
     private void ManageClick(object sender,RoutedEventArgs e)
     {
         if (OwnedWindows.Count != 0 || active != null) return;
-        new ExclusionsWindow(review) { Owner=this }.ShowDialog();
+        new ExclusionsWindow(review,archive) { Owner=this }.ShowDialog();
         RefreshCategories();
     }
 
@@ -478,7 +558,9 @@ public partial class MainWindow : Window
             result.Preview == null ? "目前無法取得預覽。" :
             review.Hidden > 0 ? "所有候選都已排除。可在「排除清單」解除。" : "這個範圍內沒有符合規則的候選檔案。";
         ManageExclusions.Content = $"排除清單 ({review.ExcludedPaths.Length:N0})";
-        PreviewNote.Text = result?.Preview == null ? "排除清單只在本次開啟期間有效。"
+        var difference=archive.Compare(review.ExcludedPaths);
+        ManageExclusions.ToolTip=difference.Description+"。請到「紀錄與設定」儲存快照。";
+        PreviewNote.Text = result?.Preview == null ? difference.Description
             : $"{(result.Preview.Deep?"深層":"一般")}掃描　{filtered.Length:N0} 個  ·  {Units.Format(filter?.Bytes ?? review.Total)}　排除 {review.Hidden:N0} 個";
         SelectVisible.IsEnabled = filtered.Any(r=>r.File.CanSelect);
         SelectVisible.ToolTip = SelectVisible.IsEnabled ? "勾選目前篩選範圍內的所有可選檔案。" : "目前清單沒有可勾選的項目。";

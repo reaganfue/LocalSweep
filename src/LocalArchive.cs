@@ -6,14 +6,34 @@ namespace LocalSweep;
 internal sealed record Preferences(bool SaveHistory,bool CheckUpdates,string[] Projects,string[] Exclusions)
 {
     internal static Preferences Default => new(false,false,[],[]);
+    // Pre-1.0.1 preferences stored no flag. A non-empty saved list was always a snapshot.
+    public bool? ExclusionSnapshot { get; init; }
+    internal bool HasSnapshot=>ExclusionSnapshot ?? Exclusions.Length>0;
+}
+internal sealed record ExclusionChanges(bool Saved,int Count,string[] Added,string[] Removed,bool Unavailable)
+{
+    internal bool Dirty=>Added.Length!=0 || Removed.Length!=0;
+    internal string Description=>
+        (Unavailable ? "無法讀取快照" : Saved ? $"已存快照 {Count:N0} 條" : "僅留在記憶體")+
+        (Dirty ? $"　未儲存 · 新增 {Added.Length:N0} 條、移除 {Removed.Length:N0} 條" :
+            Saved ? "　與目前清單一致" : "　尚未儲存快照");
+    internal string Details=>string.Join(Environment.NewLine,
+        Added.Select(p=>"新增　"+p).Concat(Removed.Select(p=>"移除　"+p)));
 }
 internal sealed record EventItem(string Path,long Bytes,string Status,string Note);
 internal sealed record OperationEvent(DateTime Time,string Operation,string Root,EventItem[] Items)
 {
+    public long? MovedBytes {get;init;}
+    public DriveReading? Space {get;init;}
     public string Caption=>$"{Time.ToLocalTime():yyyy/MM/dd HH:mm:ss}  {Operation} · {Items.Length:N0} 項";
     internal static OperationEvent From(ExecutionReport report) => new(report.Finished,
         report.Restoring ? "復原" : "回收",report.Root,report.Rows.Select(r=>
-            new EventItem(r.Path,r.Item.File.Size,r.Status,r.Note)).ToArray());
+            new EventItem(r.Path,r.Item.File.Size,r.Status,r.Note)).ToArray())
+        {MovedBytes=report.Amount,Space=report.Space};
+    internal string Summary=>MovedBytes is long amount
+        ? (Operation=="復原" ? "已復原" : "已移至資源回收筒")+"　"+Units.Format(amount)+"\n"+
+          (Space?.Summary ?? "可用空間變化未知")+"\n"
+        : Operation is "回收" or "復原" ? "舊紀錄未提供實測容量。\n" : "";
 }
 
 // Immutable snapshots. Never overwrite an existing file or use saved paths as execution tickets.
@@ -23,6 +43,13 @@ internal sealed class LocalArchive(string? directory=null)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LocalSweep","Archive");
     internal Preferences Options { get; private set; }=Preferences.Default;
     internal string? Warning { get; private set; }
+    internal ExclusionChanges Compare(string[] current)
+    {
+        var saved=Options.Exclusions;
+        return new(Options.HasSnapshot,saved.Length,
+            current.Except(saved,StringComparer.OrdinalIgnoreCase).ToArray(),
+            saved.Except(current,StringComparer.OrdinalIgnoreCase).ToArray(),Warning!=null);
+    }
     private readonly List<OperationEvent> session=[];
     private const int Limit=16*1024*1024;
     private static readonly JsonSerializerOptions Format=new(){WriteIndented=true};
@@ -89,6 +116,8 @@ internal sealed class LocalArchive(string? directory=null)
     }
     private static void Validate(Preferences prefs)
     {
+        if (prefs.ExclusionSnapshot==false && prefs.Exclusions is {Length:>0})
+            throw new InvalidDataException("排除清單與快照設定不符。");
         foreach(var list in new[]{prefs.Exclusions,prefs.Projects})
         {
             var seen=new Exclusions();

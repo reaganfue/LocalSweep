@@ -1,6 +1,6 @@
 # The pinned SDK publishes a WPF single-file app plus five native dependencies.
 # Keep the product identity stable for this release across repeat builds.
-$productCode = '{3255D127-6CDC-4BE4-A182-5A5614F5D44D}'
+$productCode = '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}'
 $upgradeCode = '{4B8F7ABC-02B2-428B-BC2C-267528845E81}'
 $payload = [ordered]@{
     'LocalSweep.exe' = $null
@@ -30,7 +30,7 @@ function Assert-PackageDirectory([string]$Path, [switch]$AllowNew) {
 }
 
 function Get-PackageFiles([string]$Root, [string]$ReleaseVersion) {
-    if ($ReleaseVersion -cne '1.0.0') { throw 'Review the product and dependencies before changing the release version.' }
+    if ($ReleaseVersion -cne '1.0.1') { throw 'Review the product and dependencies before changing the release version.' }
     foreach ($folder in @('', 'engine/')) {
         $path = Join-Path $Root $folder
         foreach ($item in Get-ChildItem -LiteralPath $path -Force) {

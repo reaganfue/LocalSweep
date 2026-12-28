@@ -2,6 +2,23 @@ using System.IO;
 
 namespace LocalSweep;
 
+// Batches are limited to one volume. Record the two observations, never infer them from file sizes.
+internal sealed record DriveReading(string Drive,long? Before,long? After,DateTime? BeforeUtc,DateTime? AfterUtc)
+{
+    public long? Difference=>Before>=0 && After>=0 ? After-Before : null;
+    internal static string Change(long? difference)=>difference is long diff && diff!=long.MinValue ?
+        (diff>0 ? "+" : diff<0 ? "−" : "")+Units.Format(Math.Abs(diff)) : "未知";
+    internal static string Reading(long? value,DateTime? date)=>
+        (value>=0 ? Units.Format(value.Value) : "未知")+"（"+(date?.ToLocalTime().ToString("MM/dd HH:mm:ss") ?? "時間未知")+"）";
+    internal string Times=>$"作業前 {Reading(Before,BeforeUtc)}　作業後 {Reading(After,AfterUtc)}";
+    internal string Summary=>$"{Drive} 可用空間變化　{Change(Difference)}\n{Times}";
+    internal static long? Read(IRecycleBin bin,string root)
+    {
+        try { return bin.FreeSpace(root) is long bytes && bytes>=0 ? bytes : null; }
+        catch(Exception) { return null; } // An unavailable metric cannot invalidate a receipt.
+    }
+}
+
 internal sealed record ExecutionRow(WorkItem Item, BinResult Result)
 {
     public string Name => Item.Name;
@@ -31,10 +48,13 @@ internal sealed record ExecutionReport(string Root, CleanupPolicy Policy, bool R
 {
     public string Label => $"{Finished.ToLocalTime():MM/dd HH:mm:ss}　{(Restoring?"復原":"回收")} · {Policy.Name}　{Rows.Length:N0} 個";
     public string? RescanNote { get; set; }
+    internal DateTime? BeforeUtc {get;init;}
+    internal DateTime? AfterUtc {get;init;}
+    internal DriveReading Space=>new(Path.GetPathRoot(Root) ?? Root,Before,After,BeforeUtc,AfterUtc);
     internal bool DeepScan { get; init; }
     internal int Count(Outcome state) => Rows.Count(r=>r.Result.State==state);
     internal long Amount => Rows.Where(r=>r.Result.State is Outcome.Recycled or Outcome.Restored).Sum(r=>r.Item.File.Size);
-    internal long? Difference => After-Before;
+    internal long? Difference => Space.Difference;
     internal bool Uncertain => Rows.Any(r=>r.Result.State==Outcome.Unknown);
 }
 
@@ -122,12 +142,8 @@ internal sealed class CleanupExecution
 
     private ExecutionReport Run(IRecycleBin bin,IProgress<int>? progress,CancellationToken token)
     {
-        long? ReadSpace()
-        {
-            try { return bin.FreeSpace(Root); }
-            catch (Exception) { return null; } // An unavailable metric cannot invalidate a receipt.
-        }
-        long? before=ReadSpace();
+        long? before=DriveReading.Read(bin,Root);
+        var beforeUtc=DateTime.UtcNow;
         var results=new ExecutionRow[Items.Count];
         bool uncertain=false, canceled=false;
         for (int i=0;i<Items.Count;i++)
@@ -159,7 +175,10 @@ internal sealed class CleanupExecution
             canceled|=result.State==Outcome.NotStarted && token.IsCancellationRequested;
             progress?.Report(i+1);
         }
-        return new(Root,Policy,Restoring,results,DateTime.UtcNow,before,ReadSpace(),canceled) { DeepScan=DeepScan };
+        long? after=DriveReading.Read(bin,Root);
+        var afterUtc=DateTime.UtcNow;
+        return new(Root,Policy,Restoring,results,afterUtc,before,after,canceled)
+            { DeepScan=DeepScan,BeforeUtc=beforeUtc,AfterUtc=afterUtc };
     }
 
     private BinResult Apply(IRecycleBin bin, WorkItem item, CancellationToken token)
@@ -174,9 +193,16 @@ internal sealed class CleanupExecution
         }
         else if (item.Proof is { } proof)
         {
-            if (!confirmed || !ReferenceEquals(proof.File,file) ||
-                FileIdentity.Read(file.Rule.Root,directory:true) is not { } parent || !proof.Current(parent))
-                return Skip("項目身分、內容、排除範圍或核准條件已變動。");
+            try
+            {
+                if (!confirmed || !ReferenceEquals(proof.File,file) ||
+                    FileIdentity.Read(file.Rule.Root,directory:true) is not { } parent || !proof.Current(parent,token))
+                    return Skip("項目身分、內容、排除範圍或核准條件已變動。");
+            }
+            catch(OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return new(Outcome.NotStarted,"已取消最後核對，尚未移動。");
+            }
         }
         else
         {

@@ -7,7 +7,11 @@ on:
         type: string
         required: true
       commit_sha:
-        description: Approved 40-character main commit with existing v1.0.0 tag
+        description: Approved 40-character main commit with existing v1.0.1 tag
+        type: string
+        required: true
+      windows11_receipt:
+        description: Base64 of the complete reviewed Windows 11 serial transcript for this exact batch
         type: string
         required: true
       checksums_sha256:
@@ -36,5 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APPROVED_RUN: ${{ inputs.build_run_id }}
           APPROVED_COMMIT: ${{ inputs.commit_sha }}
+          WIN11_RECEIPT: ${{ inputs.windows11_receipt }}
+          RELEASE_SIGNER: ${{ vars.LOCALSWEEP_SIGNER }}
           APPROVED_DIGEST: ${{ inputs.checksums_sha256 }}
         run: ./packaging/Release.ps1 -Publish

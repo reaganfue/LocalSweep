@@ -23,16 +23,35 @@ public partial class MainWindow
         try
         {
             if(await UpgradeClient.CheckAsync(timeout.Token) is {} offer)
-                note=$"已推出 {offer.Version}，請在「設定與紀錄」確認是否更新。";
+                note=$"已推出 {offer.Version}，請在「紀錄與設定」確認是否更新。";
         }
-        catch {note="目前無法確認更新，稍後可從「設定與紀錄」重試。";}
+        catch {note="目前無法確認更新，稍後可從「紀錄與設定」重試。";}
         if(note!=null && Available && current==Page.Home && message==null){message=note;ShowPage(current);}
+    }
+
+    // A comparison belongs to this scan only. Other cleanup routes must not
+    // turn a group member back into an ordinary item without a pair check.
+    internal static Exclusions CleanupExclusions(ReviewModel model,IEnumerable<string> members,string? reviewed)
+    {
+        var excluded=model.CopyExclusions();
+        foreach(var path in members)
+            if(!string.Equals(path,reviewed,StringComparison.OrdinalIgnoreCase)) excluded.Add(path);
+        return excluded;
     }
 
     private async Task OpenExtended(TargetSpec[]? items=null,int mode=0,string? path=null)
     {
         if(!Available) return;
-        var dialog=new ExtendedWindow(recycleBin!=null && archive.Warning==null,review.CopyExclusions(),
+        string? reviewed=null;
+        if(items is [{Kind:ReviewKind.Analysis, Directory:false} file] &&
+            FilesView.TryReviewedPath(file.Path,out var paired))
+        {
+            if(paired==null) return;
+            items=[paired];
+            reviewed=paired.Path;
+        }
+        var protectedPaths=CleanupExclusions(review,FilesView.DuplicatePaths,reviewed);
+        var dialog=new ExtendedWindow(recycleBin!=null && archive.Warning==null,protectedPaths,
             path ?? (Target.Text.Length<=3 ? "" : Target.Text),path==null ? archive.Options.Projects : [],items,mode){Owner=this};
         if(dialog.ShowDialog()==true && dialog.Order is {} order && Available && recycleBin!=null && archive.Warning==null)
         {
@@ -66,9 +85,9 @@ public partial class MainWindow
         try
         {
             TargetSpec? spec=null;
-            if(current==Page.Files && FilesView.ReviewedFile is {} selected)
-                spec=AnalyzeTarget(selected);
-            if(current==Page.Analysis && UsageList.SelectedItem is Usage row && row.Status=="complete")
+            if(current==Page.Files) spec=FilesView.ReviewedTarget;
+            if(current==Page.Analysis && UsageList.SelectedItem is Usage row && row.Status=="complete" &&
+                !FilesView.TryReviewedPath(row.Path,out spec))
             {
                 if(!row.IsDir && FileIdentity.Inspect(row.Path) is {} file && file.Size==row.Size)
                     spec=AnalyzeTarget(file);
@@ -76,7 +95,7 @@ public partial class MainWindow
                     spec=new(row.Path,"個人目錄","將移動全部子項目。目錄可能含唯一副本。",true,
                         ()=>FileIdentity.Read(row.Path,directory:true)==id,ReviewKind.Analysis);
             }
-            if(spec==null){MessageBox.Show(this,"請先選取一個已完整掃描的檔案或目錄。","核對所選");return;}
+            if(spec==null){MessageBox.Show(this,"請選取已完整掃描且可處理的項目。重複檔案須先指定保留檔，保留檔及其上層目錄不能移動。","核對所選");return;}
             await OpenExtended([spec]);
         }
         catch(Exception ex){MessageBox.Show(this,ex.Message,"無法核對所選項目");}
@@ -91,6 +110,8 @@ public partial class MainWindow
         try
         {
             if(sender==NavExtended) await OpenExtended();
+            else if(sender==ProjectTool) await OpenExtended(mode:1);
+            else if(sender==InstallerTool) await OpenExtended(mode:2);
             else if(sender==NavStatus) new StatusWindow{Owner=this}.ShowDialog();
             else if(sender==NavMaintenance)
             {
@@ -100,9 +121,10 @@ public partial class MainWindow
             }
             else if(sender==NavArchive)
             {
-                var settings=new ArchiveWindow(archive,review.ExcludedPaths,recycleBin is WindowsRecycleBin){Owner=this};
+                var settings=new ArchiveWindow(archive,review.ExcludedPaths,recycleBin is WindowsRecycleBin)
+                    {Owner=this,BeforeExit=ExitWarning};
                 settings.ShowDialog();
-                if(settings.CloseApp) Close();
+                if(settings.CloseApp) {exitApproved=true;Close();}
                 else if(message!=null && archive.Warning==null && message.StartsWith("無法載入儲存")) {message=null;ShowPage(current);}
             }
         }

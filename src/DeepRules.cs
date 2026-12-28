@@ -166,7 +166,7 @@ internal static class DeepRules
             if (dir.Parent!=null && !SafeRoot(dir.FullName,roots)) continue;
             try
             {
-                if (dir.Parent!=null && (dir.Attributes&Scanner.Skip)!=0) continue;
+                if (dir.Parent!=null && (dir.Attributes&Scanner.Skip)!=0 || ProtectedPaths.SyncFolder(dir.FullName)) continue;
                 if (Project(dir,roots) is { } rule)
                 {
                     rules.Add(rule);

@@ -12,6 +12,7 @@ public partial class ArchiveWindow : Window
     private readonly CancellationTokenSource closing=new();
     private OperationEvent[] history=[];
     internal bool CloseApp {get;private set;}
+    internal Func<string> BeforeExit {get;init;}=()=>"";
     internal ArchiveWindow(LocalArchive data,string[] current,bool enabled)
     {
         archive=data;
@@ -20,13 +21,23 @@ public partial class ArchiveWindow : Window
         Viewport.Fit(this);
         VersionText.Text=$"LocalSweep {UpgradeClient.Current}　·　更新只傳送版本查詢，不上傳檔案或清單。";
         Remember.IsChecked=data.Options.SaveHistory;
-        Persist.IsChecked=data.Options.Exclusions.Length>0;
+        Persist.IsChecked=data.Options.HasSnapshot;
+        ShowSnapshot();
         Automatic.IsChecked=data.Options.CheckUpdates;
         foreach(var folder in data.Options.Projects) Projects.Items.Add(folder);
         Notice.Text=data.Warning ?? "本機保存位置　"+data.Root;
         Save.IsEnabled=Remove.IsEnabled=Update.IsEnabled=enabled;
+        if(!enabled) Save.ToolTip=Remove.ToolTip=Update.ToolTip="目前為唯讀模式。";
+        Export.ToolTip="讀取紀錄後可匯出 JSON，內含完整路徑。";
         Loaded+=ReadHistory;
         Closed+=(_,_)=>{closing.Cancel();closing.Dispose();};
+    }
+    private void ShowSnapshot()
+    {
+        var difference=archive.Compare(exclusions);
+        Snapshot.Text=difference.Description;
+        Differences.Text=difference.Details;
+        Changes.Visibility=difference.Dirty ? Visibility.Visible : Visibility.Collapsed;
     }
     private async void ReadHistory(object sender,RoutedEventArgs args)
     {
@@ -43,7 +54,7 @@ public partial class ArchiveWindow : Window
     private void ShowRecord(object sender,SelectionChangedEventArgs args)
     {
         if(History.SelectedItem is OperationEvent e)
-            Detail.Text=e.Root+"\n\n"+string.Join("\n\n",e.Items.Select(i=>$"{i.Status}　{Units.Format(i.Bytes)}\n{i.Path}\n{i.Note}"));
+            Detail.Text=e.Root+"\n"+e.Summary+"\n"+string.Join("\n\n",e.Items.Select(i=>$"{i.Status}　{Units.Format(i.Bytes)}\n{i.Path}\n{i.Note}"));
     }
     private void AddClick(object sender,RoutedEventArgs args)
     {
@@ -62,11 +73,17 @@ public partial class ArchiveWindow : Window
     }
     private void SaveClick(object sender,RoutedEventArgs args)
     {
+        if (!Save.IsEnabled) return;
+        bool persist=Persist.IsChecked==true;
+        if (!persist && archive.Options.HasSnapshot &&
+            !Consent("儲存後會停止載入既有排除快照。下次開啟將不再排除這些位置，舊檔仍保留。確定停用？")) return;
         try
         {
             archive.Configure(new(Remember.IsChecked==true,Automatic.IsChecked==true,
-                Projects.Items.Cast<string>().ToArray(),Persist.IsChecked==true ? exclusions : []));
-            Notice.Text=$"已儲存 {archive.Options.Projects.Length} 個專案位置及 {archive.Options.Exclusions.Length} 個排除路徑。";
+                Projects.Items.Cast<string>().ToArray(),persist ? exclusions : []) {ExclusionSnapshot=persist});
+            ShowSnapshot();
+            Notice.Text=$"已儲存 {archive.Options.Projects.Length} 個專案位置。"+
+                (persist ? $"已儲存 {exclusions.Length} 條排除路徑的快照。" : "排除清單僅留在記憶體。");
         }
         catch(Exception ex){ Notice.Text=ex.Message; }
     }
@@ -82,7 +99,7 @@ public partial class ArchiveWindow : Window
         MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
     private void RemoveClick(object sender,RoutedEventArgs args)
     {
-        if(!Remove.IsEnabled || !Consent("交由 Windows 移除目前安裝的 LocalSweep？程式將關閉，本次復原憑據會失效。已保存的個人紀錄將保留。")) return;
+        if(!Remove.IsEnabled || !Consent(BeforeExit()+"交由 Windows 移除目前安裝的 LocalSweep？程式將關閉。已保存的個人紀錄將保留。")) return;
         try
         {
             if(UpgradeClient.Remove(true)==AppDispatch.Installer){CloseApp=true;Close();}
@@ -106,7 +123,7 @@ public partial class ArchiveWindow : Window
             Notice.Text="下載及核對安裝包…關窗可取消。";
             string local=await UpgradeClient.DownloadAsync(offer,stop.Token);
             Notice.Text="下載完成，尚未安裝。"+local;
-            if(!IsVisible || !Consent($"已比對 GitHub 摘要與產品版本。請確認信任此發行者。雜湊無法取代程式碼簽章。\nSHA-256　{offer.Sha256}\n{local}\n\n交給 Windows 安裝？可攜版會保留。程式將關閉，請在安裝完成後從 Program Files 開啟並核對版本 {offer.Version}。")) return;
+            if(!IsVisible || !Consent(BeforeExit()+$"已比對 GitHub 摘要與產品版本。請確認信任此發行者。雜湊無法取代程式碼簽章。\nSHA-256　{offer.Sha256}\n{local}\n\n交給 Windows 安裝？可攜版會保留。程式將關閉，請在安裝完成後從 Program Files 開啟並核對版本 {offer.Version}。")) return;
             UpgradeClient.Install(local,offer,true);
             CloseApp=true;
             Close();

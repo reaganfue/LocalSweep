@@ -2,6 +2,38 @@
 param([switch]$Publish)
 $ErrorActionPreference='Stop'
 
+. "$PSScriptRoot\..\lab\LabResult.ps1"
+
+function Assert-ReleaseReadiness([string]$Root,[string]$Digest,[string]$Receipt,[string]$Thumbprint) {
+    Assert-ReleaseFiles $Root $Digest
+    if (!$Receipt -or $Receipt.Length -gt 16384) { throw 'Windows 11 transcript required' }
+    $lines=[Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($Receipt)).TrimEnd([char]13,[char]10) -split '\r?\n'
+    if ($lines[0] -cnotmatch '^(LS[A-F0-9]{12}) ([a-f0-9]{32}) ISOLATED ') { throw 'Wrong lab transcript' }
+    $machine=$Matches[1]; $run=$Matches[2]
+    $msi=Join-Path $Root 'LocalSweep-1.0.1-win-x64.msi'
+    $manifest=Get-Content -LiteralPath "$Root\manifest.json" -Raw | ConvertFrom-Json
+    if (!(Test-ClientReceipt $lines $machine $run (Get-FileHash -LiteralPath $msi).Hash $Digest.ToUpperInvariant() $manifest.productCode)) {
+        throw 'Different or incomplete Windows 11 test batch'
+    }
+    if ($Thumbprint -notmatch '^[0-9a-f]{40}$') { throw 'Release signer not configured' }
+    $zip=[IO.Compression.ZipFile]::OpenRead("$Root\LocalSweep-1.0.1-win-x64.zip")
+    $temp=Join-Path ([IO.Path]::GetDirectoryName($Root)) ('signature-'+[guid]::NewGuid().ToString('N'))
+    try {
+        $null=New-Item -ItemType Directory -Path $temp
+        $exe=Join-Path $temp 'LocalSweep.exe'
+        $entries=@($zip.Entries | Where-Object FullName -CEQ 'LocalSweep.exe')
+        if ($entries.Count -ne 1) { throw 'Unrecognized executable' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],$exe,$false)
+    } finally { $zip.Dispose() }
+    $record=@($manifest.files | Where-Object path -CEQ 'LocalSweep.exe')
+    if ($record.Count -ne 1 -or (Get-FileHash -LiteralPath $exe).Hash -cne $record[0].sha256) { throw 'Unsigned manifest mismatch' }
+    foreach ($file in $exe,$msi) {
+        $signature=Get-AuthenticodeSignature -LiteralPath $file
+        if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+            $signature.SignerCertificate.Thumbprint -ne $Thumbprint) { throw 'A trusted, timestamped release signature is required on EXE and MSI' }
+    }
+}
+
 function Assert-Approval($Run,[string]$Approved,[string]$Main,[string]$Tag) {
     if ($Approved -cnotmatch '^[0-9a-f]{40}$' -or $Main -cne $Approved -or $Tag -cne $Approved -or
         $Run.head_sha -cne $Approved -or $Run.status -cne 'completed' -or $Run.conclusion -cne 'success' -or
@@ -10,7 +42,7 @@ function Assert-Approval($Run,[string]$Approved,[string]$Main,[string]$Tag) {
     }
 }
 function Assert-ReleaseFiles([string]$Root,[string]$ApprovedDigest) {
-    $expected=@('LocalSweep-1.0.0-win-x64.msi','LocalSweep-1.0.0-win-x64.zip','manifest.json')
+    $expected=@('LocalSweep-1.0.1-win-x64.msi','LocalSweep-1.0.1-win-x64.zip','manifest.json')
     $actual=@(Get-ChildItem -LiteralPath $Root -Force)
     if ($actual.Count -ne 4 -or ($actual | Where-Object { $_.PSIsContainer -or $_.LinkType }) -or
         (Compare-Object ($expected+'SHA256SUMS.txt') $actual.Name -CaseSensitive)) { throw 'Unexpected release files' }
@@ -24,7 +56,7 @@ function Assert-ReleaseFiles([string]$Root,[string]$ApprovedDigest) {
         $hash=(Get-FileHash -LiteralPath (Join-Path $Root $name)).Hash.ToLowerInvariant()
         if ($lines -cnotcontains "$hash  $name") { throw "Different asset: $name" }
     }
-    if ((Get-Content -LiteralPath "$Root\manifest.json" -Raw | ConvertFrom-Json).version -cne '1.0.0') {
+    if ((Get-Content -LiteralPath "$Root\manifest.json" -Raw | ConvertFrom-Json).version -cne '1.0.1') {
         throw 'Unexpected manifest'
     }
 }
@@ -59,17 +91,18 @@ function Confirm-Release {
     if ($ref.type -cne 'commit') { throw 'Expected a commit tag' }
     Assert-Approval $run $env:APPROVED_COMMIT $main $ref.sha
 }
-$tag='v1.0.0'
+$tag='v1.0.1'
 Confirm-Release
 $root=Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
 Invoke-GitHubCli run download $env:APPROVED_RUN --name LocalSweep-win-x64 --dir $root
 Assert-ReleaseFiles $root $env:APPROVED_DIGEST
+Assert-ReleaseReadiness $root $env:APPROVED_DIGEST $env:WIN11_RECEIPT $env:RELEASE_SIGNER
 $files=@(Get-ChildItem -LiteralPath $root -File)
 $existing=Invoke-GitHubCli api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name'
 if ($existing -contains $tag) { throw 'Existing release or draft. Inspect it, never overwrite.' }
 Confirm-Release
 $paths=$files.FullName
-Invoke-GitHubCli release create $tag --verify-tag --draft --title 'LocalSweep v1.0.0' --notes-file CHANGELOG.md @paths
+Invoke-GitHubCli release create $tag --verify-tag --draft --title 'LocalSweep v1.0.1' --notes-file CHANGELOG.md @paths
 $draft=Invoke-GitHubCli release view $tag --json databaseId,isDraft,tagName | ConvertFrom-Json
 if (!$draft.isDraft -or $draft.tagName -cne $tag -or !$draft.databaseId) { throw 'No matching draft' }
 $endpoint="releases/$($draft.databaseId)"

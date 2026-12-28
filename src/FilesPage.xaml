@@ -89,11 +89,24 @@
                     <Button Name="CancelFiles" DockPanel.Dock="Right" Content="取消作業" Style="{StaticResource Outline}"
                             Click="CancelClick" Visibility="Collapsed" ToolTip="停止本次讀取，捨棄尚未完成的結果。"/>
                     <Button Name="ChooseRoot" DockPanel.Dock="Right" Click="ChooseClick" Content="選擇資料夾" Margin="4,0,6,0"/>
+                    <Button Name="Protection" DockPanel.Dock="Right" Click="ProtectionClick" Content="禁讀目錄"
+                            ToolTip="管理本次使用期間的禁讀目錄。已辨識的雲端同步位置一律略過。"/>
                     <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8B7;" Foreground="{StaticResource Muted}" FontSize="18" Margin="6,0,11,0"/>
                     <TextBox Name="FileRoot" AutomationProperties.Name="檔案分析的本機路徑" AutomationProperties.HelpText="輸入完整路徑，按 Enter 只掃描檔案屬性。"
                              BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" FontSize="15"
                              ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" KeyDown="RootKey" TextChanged="RootChanged"/>
                 </DockPanel>
+                <StackPanel Name="ProtectionPanel" Visibility="Collapsed" Margin="6,6,4,0">
+                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                        Text="輸入已知的同步根或私人資料夾。加入後，本次使用期間所有掃描都會略過該路徑及其子項目。一般排除清單仍只影響清理。"/>
+                    <DockPanel Margin="0,5,0,0">
+                        <Button Name="Unprotect" DockPanel.Dock="Right" Click="UnprotectClick" Content="解除所選"
+                                ToolTip="從下拉清單選取手動加入的路徑。已辨識的同步位置無法解除。" ToolTipService.ShowOnDisabled="True"/>
+                        <Button Name="Protect" DockPanel.Dock="Right" Click="ProtectClick" Content="加入禁讀" Style="{StaticResource Outline}"/>
+                        <ComboBox Name="NoReadRoots" IsEditable="True" Margin="0,0,6,0" VerticalContentAlignment="Center"
+                                  AutomationProperties.Name="手動禁讀目錄完整路徑" ToolTip="輸入含磁碟代號的完整路徑，或展開清單查看已加入項目。"/>
+                    </DockPanel>
+                </StackPanel>
                 <DockPanel Margin="6,6,4,2">
                     <ProgressBar Name="Progress" Width="62" Height="5" IsIndeterminate="True" Visibility="Collapsed"
                                  Margin="0,0,10,0" AutomationProperties.Name="讀取中"/>
@@ -107,7 +120,7 @@
                     <Button Name="LargeTab" Content="大型檔案" Click="SwitchTab" Style="{StaticResource Section}" Tag="active"/>
                     <Button Name="DupeTab" Content="重複檔案" Click="SwitchTab" Style="{StaticResource Section}"/>
                     <Button Name="MapTab" Content="空間分布圖" Click="SwitchTab" Style="{StaticResource Section}"/>
-                    <Button Name="ReviewSelected" Content="核對所選檔案…" HorizontalAlignment="Right" ToolTip="從大型或重複檔案清單選擇個人檔案，另行演練及確認"/>
+                    <Button Name="ReviewSelected" Content="核對所選檔案…" HorizontalAlignment="Right" ToolTipService.ShowOnDisabled="True"/>
                 </DockPanel>
                 <Grid>
                     <DockPanel Name="LargePane">
@@ -126,14 +139,25 @@
                         <DockPanel DockPanel.Dock="Top">
                             <Button Name="FindCopies" Content="讀取並比對" DockPanel.Dock="Right" Style="{StaticResource Main}"
                                     Click="CompareClick" ToolTipService.ShowOnDisabled="True"/>
+                            <Button Name="KeepCopy" Content="保留所選檔案" DockPanel.Dock="Right" Style="{StaticResource Outline}"
+                                    Click="KeepClick" ToolTipService.ShowOnDisabled="True" Margin="0,0,8,0"
+                                    ToolTip="先選取一份要保留的檔案，再選取同組另一份送審。"/>
                             <TextBlock Text="大小至少"/>
                             <TextBox Name="DupeMin" Text="1" Style="{StaticResource Minimum}" AutomationProperties.Name="重複比對最小 MiB"/>
                             <TextBlock Text="MiB"/>
                         </DockPanel>
-                        <TextBlock Name="DupeNote" DockPanel.Dock="Top" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,4"
-                                   Text="按下後才讀取同大小檔案，逐位元組確認內容。大量檔案可能耗時，無法安全讀取的項目會略過。"/>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,6,0,0">
+                            <Button Name="PreferCopies" Content="套用偏好" Click="PreferClick" DockPanel.Dock="Right" Style="{StaticResource Outline}"
+                                    ToolTipService.ShowOnDisabled="True" ToolTip="比對後指定完整路徑，只有一份在此目錄及其子目錄內的群組才會更新保留檔。"/>
+                            <TextBlock Text="偏好保留資料夾" Margin="0,0,8,0"/>
+                            <TextBox Name="PreferFolder" Style="{StaticResource Filter}" Margin="0,0,8,0" AutomationProperties.Name="偏好保留資料夾完整路徑"/>
+                        </DockPanel>
+                        <TextBlock Name="DupeNote" DockPanel.Dock="Top" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   Text="只讀取同大小檔案逐位元組比對，略過同步目錄、虛擬磁碟及模型。每組先指定保留檔，再核對另一份。"/>
                         <TextBlock Name="DupeStatus" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="0,5,0,7"
                                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Name="Keeper" DockPanel.Dock="Top" Margin="0,0,0,5" Foreground="#08735F" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/>
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="0.32*" MinWidth="174"/><ColumnDefinition Width="0.68*"/></Grid.ColumnDefinitions>
                             <ListBox Name="GroupList" SelectionChanged="GroupChanged" AutomationProperties.Name="內容相同的群組">
