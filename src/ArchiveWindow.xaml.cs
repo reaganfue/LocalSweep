@@ -1,0 +1,118 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+
+namespace LocalSweep;
+
+public partial class ArchiveWindow : Window
+{
+    private readonly LocalArchive archive;
+    private readonly string[] exclusions;
+    private readonly CancellationTokenSource closing=new();
+    private OperationEvent[] history=[];
+    internal bool CloseApp {get;private set;}
+    internal ArchiveWindow(LocalArchive data,string[] current,bool enabled)
+    {
+        archive=data;
+        exclusions=current;
+        InitializeComponent();
+        Viewport.Fit(this);
+        VersionText.Text=$"LocalSweep {UpgradeClient.Current}　·　更新只傳送版本查詢，不上傳檔案或清單。";
+        Remember.IsChecked=data.Options.SaveHistory;
+        Persist.IsChecked=data.Options.Exclusions.Length>0;
+        Automatic.IsChecked=data.Options.CheckUpdates;
+        foreach(var folder in data.Options.Projects) Projects.Items.Add(folder);
+        Notice.Text=data.Warning ?? "本機保存位置　"+data.Root;
+        Save.IsEnabled=Remove.IsEnabled=Update.IsEnabled=enabled;
+        Loaded+=ReadHistory;
+        Closed+=(_,_)=>{closing.Cancel();closing.Dispose();};
+    }
+    private async void ReadHistory(object sender,RoutedEventArgs args)
+    {
+        try
+        {
+            history=await Task.Run(archive.History);
+            History.ItemsSource=history;
+            Export.IsEnabled=true;
+            if(history.Length>0) History.SelectedIndex=0;
+            else Detail.Text="目前沒有紀錄。";
+        }
+        catch(Exception ex){Notice.Text=ex.Message;}
+    }
+    private void ShowRecord(object sender,SelectionChangedEventArgs args)
+    {
+        if(History.SelectedItem is OperationEvent e)
+            Detail.Text=e.Root+"\n\n"+string.Join("\n\n",e.Items.Select(i=>$"{i.Status}　{Units.Format(i.Bytes)}\n{i.Path}\n{i.Note}"));
+    }
+    private void AddClick(object sender,RoutedEventArgs args)
+    {
+        var choose=new OpenFolderDialog();
+        if(choose.ShowDialog(this)!=true) return;
+        try
+        {
+            var path=Scanner.LocalDirectory(choose.FolderName);
+            if(!Projects.Items.Cast<string>().Contains(path,StringComparer.OrdinalIgnoreCase)) Projects.Items.Add(path);
+        }
+        catch(Exception ex){Notice.Text=ex.Message;}
+    }
+    private void ForgetClick(object sender,RoutedEventArgs args)
+    {
+        if(Projects.SelectedIndex>=0) Projects.Items.RemoveAt(Projects.SelectedIndex);
+    }
+    private void SaveClick(object sender,RoutedEventArgs args)
+    {
+        try
+        {
+            archive.Configure(new(Remember.IsChecked==true,Automatic.IsChecked==true,
+                Projects.Items.Cast<string>().ToArray(),Persist.IsChecked==true ? exclusions : []));
+            Notice.Text=$"已儲存 {archive.Options.Projects.Length} 個專案位置及 {archive.Options.Exclusions.Length} 個排除路徑。";
+        }
+        catch(Exception ex){ Notice.Text=ex.Message; }
+    }
+    internal static void SaveJson(Window owner,object content)
+    {
+        var picker=new SaveFileDialog{Filter="JSON|*.json",FileName=$"LocalSweep-{DateTime.Now:yyyyMMdd-HHmmss}.json"};
+        if(picker.ShowDialog(owner)!=true) return;
+        try { LocalArchive.Export(picker.FileName,content);MessageBox.Show(owner,"已匯出至 "+picker.FileName,"匯出完成"); }
+        catch(Exception ex){ MessageBox.Show(owner,"請使用新的檔名。"+ex.Message,"匯出失敗"); }
+    }
+    private void ExportClick(object sender,RoutedEventArgs args)=>SaveJson(this,history);
+    private bool Consent(string text)=>MessageBox.Show(this,text,"請確認",MessageBoxButton.YesNo,
+        MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+    private void RemoveClick(object sender,RoutedEventArgs args)
+    {
+        if(!Remove.IsEnabled || !Consent("交由 Windows 移除目前安裝的 LocalSweep？程式將關閉，本次復原憑據會失效。已保存的個人紀錄將保留。")) return;
+        try
+        {
+            if(UpgradeClient.Remove(true)==AppDispatch.Installer){CloseApp=true;Close();}
+            else Notice.Text="未確認解除安裝，請從 Windows 檢查狀態。";
+        }
+        catch(Exception ex){Notice.Text=ex.Message;}
+    }
+    private async void UpdateClick(object sender,RoutedEventArgs args)
+    {
+        if(!Update.IsEnabled) return;
+        Update.IsEnabled=Remove.IsEnabled=false;
+        Notice.Text="查詢 GitHub 正式發行版本…";
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
+        stop.CancelAfter(TimeSpan.FromMinutes(5));
+        try
+        {
+            var offer=await UpgradeClient.CheckAsync(stop.Token);
+            if(offer==null){Notice.Text="未找到較新的正式版本。";return;}
+            Notice.Text=$"找到版本 {offer.Version}，尚未下載。";
+            if(!IsVisible || !Consent($"下載 LocalSweep {offer.Version} 安裝版（{Units.Format(offer.Size)}）並核對？\n{offer.Link}")) return;
+            Notice.Text="下載及核對安裝包…關窗可取消。";
+            string local=await UpgradeClient.DownloadAsync(offer,stop.Token);
+            Notice.Text="下載完成，尚未安裝。"+local;
+            if(!IsVisible || !Consent($"已比對 GitHub 摘要與產品版本。請確認信任此發行者。雜湊無法取代程式碼簽章。\nSHA-256　{offer.Sha256}\n{local}\n\n交給 Windows 安裝？可攜版會保留。程式將關閉，請在安裝完成後從 Program Files 開啟並核對版本 {offer.Version}。")) return;
+            UpgradeClient.Install(local,offer,true);
+            CloseApp=true;
+            Close();
+        }
+        catch(OperationCanceledException){Notice.Text="查詢或下載已取消或逾時。";}
+        catch(Exception ex){Notice.Text="無法確認更新結果。"+ex.Message;}
+        finally {Update.IsEnabled=Remove.IsEnabled=true;}
+    }
+}

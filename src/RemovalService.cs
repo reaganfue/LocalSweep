@@ -1,0 +1,201 @@
+using System.Diagnostics;
+using System.IO;
+using Microsoft.Win32;
+
+namespace LocalSweep;
+
+internal sealed record RemovalResidue(string Path,string Name,Func<bool> StillValid);
+
+// Only public properties are listed by the CLI. Raw registration values, captured
+// file identities and dispatch arguments belong to this process and this scan.
+internal sealed record RemovalItem(string Name,string Id,string Source,string Version,
+    string Publisher,string Path,long? SizeBytes,string Type,string Restriction="")
+{
+    internal AppEntry? Registration { get; init; }
+    internal string Command { get; init; }="";
+    internal string Icon { get; init; }="";
+    internal bool UnclearLocation { get; init; }
+    internal string OwnerParent { get; init; }="";
+    internal bool Hidden { get; init; }
+    internal RemovalExecutable? Uninstaller { get; init; }
+    internal string Family { get; init; }="";
+    public string Size => SizeBytes is long n ? Units.Format(n) : "未知";
+    public bool CanSelect => Restriction.Length==0;
+    internal string Key => Type=="MSI" && Registration!=null ? Registration.Key : Id;
+    public string Method => !CanSelect ? "Windows 設定" : Type switch
+    {
+        "MSI"=>"Windows Installer · "+Registration?.Key,
+        "AppX"=>"從本帳戶移除套件 · "+Id,
+        _=>Uninstaller==null ? "Windows 設定" : Uninstaller.File.Path+" "+Uninstaller.Switch
+    };
+    internal string Detail => $"{Name}　{Version}　{Publisher}\n{Source}　{Id}\n"+
+        (Path.Length==0 ? "" : Path+"\n")+(CanSelect ? Method : Restriction);
+}
+
+internal sealed class RemovalCatalog
+{
+    public RemovalItem[] Items { get; }
+    public int Errors { get; }
+    public string? AppxError { get; }
+    internal RemovalItem[] All { get; }
+    internal RemovalCatalog(RemovalItem[] records,int errors=0,string? appxError=null)
+    {
+        All=records;
+        Errors=errors;
+        AppxError=appxError;
+        Items=records.Where(item=>!item.Hidden).Select(item=>item.CanSelect ?
+            item with {Restriction=Restriction(item)} : item).OrderByDescending(item=>item.SizeBytes)
+            .ThenBy(item=>item.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    private static bool Equal(string a,string b) => string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+    private static bool Conflicts(RemovalItem item,RemovalItem other)
+    {
+        if (Equal(item.Id,other.Id)) return true;
+        if (item.Type=="AppX") return item.Family.Length>0 && Equal(item.Family,other.Family);
+        if (item.Type=="MSI" && Guid.TryParse(item.Registration?.Key,out var code))
+            return Guid.TryParse(other.Registration?.Key,out var otherCode) && code==otherCode;
+        return item.Type=="EXE" && other.Registration!=null &&
+            (Equal(item.Command,other.Command) && item.Command.Length>0 ||
+             item.Path.Length>0 && Equal(item.Path,other.Path));
+    }
+
+    private string Restriction(RemovalItem item)
+    {
+        if (item.Type=="AppX" ? AppxError!=null : Errors!=0) return "安裝清單讀取不完整";
+        if (All.Count(other=>Conflicts(item,other))!=1) return "有重複或共用登錄";
+        return "";
+    }
+
+    internal bool Current(RemovalItem item) => item.CanSelect && Restriction(item)=="" &&
+        Items.Count(x=>x==item)==1;
+    internal bool Absent(RemovalItem item) =>
+        (item.Type=="AppX" ? AppxError==null : Errors==0) &&
+        !All.Any(other=>Conflicts(item,other) || Equal(item.Name,other.Name));
+
+    internal RemovalItem[] Search(string query,int order)
+    {
+        var words=query.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        var rows=Items.Where(row=>words.All(word=>new[]{row.Name,row.Publisher,row.Version,row.Id,row.Type}
+            .Any(value=>value.Contains(word,StringComparison.OrdinalIgnoreCase))));
+        return order switch
+        {
+            1=>rows.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray(),
+            2=>rows.OrderBy(x=>x.Publisher,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Name).ToArray(),
+            3=>rows.OrderByDescending(x=>x.Registration?.Installed,StringComparer.Ordinal).ToArray(),
+            _=>rows.ToArray()
+        };
+    }
+}
+
+internal sealed record RemovalResult(bool Removed,string Message,RemovalResidue? Residue=null);
+
+internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> Read,
+    Func<RemovalItem,AppPresence> Product,Func<ProcessStartInfo,CancellationToken,Task<int>> Launch)
+{
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> Session=new(StringComparer.OrdinalIgnoreCase);
+    internal System.Collections.Concurrent.ConcurrentDictionary<string,byte> Pending { get; init; }=new(StringComparer.OrdinalIgnoreCase);
+    internal static RemovalFlow Windows() => new(RemovalWindows.Read,RemovalWindows.Product,RemovalWindows.RunAsync) {Pending=Session};
+
+    private bool Missing(RemovalCatalog after,RemovalItem item) => after.Absent(item) &&
+        (item.Type!="MSI" || Product(item)==AppPresence.Missing);
+
+    internal async Task<RemovalResult> RunAsync(RemovalCatalog original,RemovalItem item,
+        bool confirmed,CancellationToken token)
+    {
+        if (!confirmed || token.IsCancellationRequested) return new(false,"未送出");
+        bool sent=false;
+        try
+        {
+            if (!original.Current(item)) return new(false,"清單不符或來源不唯一");
+            var current=Read(item.Type=="AppX" || original.AppxError==null && RemovalFolder.Allowed(item),token);
+            if (!current.Current(item)) return new(false,"安裝資訊已變更，請重新掃描");
+            ProcessStartInfo start;
+            if (item is {Type:"MSI",Registration:{Hive:RegistryHive.LocalMachine,WindowsInstaller:true} reg} &&
+                Guid.TryParseExact(reg.Key,"B",out var id) && id!=Guid.Empty && Product(item)==AppPresence.Present)
+            {
+                start=new(Path.Combine(Environment.SystemDirectory,"msiexec.exe")) {UseShellExecute=false};
+                start.ArgumentList.Add("/x");
+                start.ArgumentList.Add(id.ToString("B").ToUpperInvariant());
+            }
+            else if (item is {Type:"EXE",Uninstaller:{ } exe} && RemovalExecutable.Verify(item)==exe)
+            {
+                start=new(exe.File.Path){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory};
+                if (exe.Switch.Length!=0) start.ArgumentList.Add(exe.Switch);
+            }
+            else if (item is {Type:"AppX",Registration:null} && RemovalPackages.Valid(item))
+                start=RemovalPackages.Remove(item);
+            else return new(false,"無法確認解除安裝身分，請使用 Windows 設定");
+
+            var folder=RemovalFolder.Capture(original,current,item);
+            token.ThrowIfCancellationRequested();
+            Task<int> running;
+            // Hold the same file through CreateProcess, releasing it before the
+            // vendor needs to clean up its own uninstaller.
+            using (var file=item.Uninstaller is { } action ? FileIdentity.OpenIndexed(action.File) : null)
+            {
+                if (file!=null && !item.Uninstaller!.Matches(file))
+                    return new(false,"原廠解除程式已變更，未送出");
+                token.ThrowIfCancellationRequested();
+                if(!Pending.TryAdd(item.Key,0)) return new(false,"先前已送出，請先至 Windows 核對。本次工作階段不重送。");
+                sent=true;
+                running=Launch(start,token);
+            }
+            int exit=await running.WaitAsync(TimeSpan.FromMinutes(30),token).ConfigureAwait(false);
+            if(exit==1602) Pending.TryRemove(item.Key,out _);
+            if (exit!=0) return new(false,exit==1602 ? "已取消解除安裝" :
+                $"結束碼 {exit}，未確認完成，請檢查 Windows 設定");
+            token.ThrowIfCancellationRequested();
+            var after=Read(item.Type=="AppX" || folder!=null,token);
+            token.ThrowIfCancellationRequested();
+            if (!Missing(after,item)) return new(false,"回讀仍存在或狀態不明，請檢查 Windows 設定");
+            Pending.TryRemove(item.Key,out _);
+            if (folder==null || !folder.Safe(after,token)) return new(true,"已回讀確認移除，無可交接的殘留");
+            bool Check()
+            {
+                try
+                {
+                    var latest=Read(true,default);
+                    return Missing(latest,item) && folder.Safe(latest,default);
+                }
+                catch (Exception) { return false; }
+            }
+            return new(true,"已回讀確認移除，殘留可另行檢視",new(folder.Path,item.Name,Check));
+        }
+        catch (OperationCanceledException) when (!sent) { return new(false,"已停止，未送出"); }
+        catch (Exception ex)
+        {
+            return new(false,sent ? $"已停止等待或失去回覆（{ex.GetType().Name}），可能仍在執行，請勿重送" :
+                $"核對失敗（{ex.GetType().Name}），未送出");
+        }
+    }
+}
+
+internal static class RemovalService
+{
+    internal static Task<RemovalCatalog> ListAsync(CancellationToken token) =>
+        Task.Run(()=>RemovalWindows.Read(true,token),token);
+
+    internal static async Task<bool> RemoveGuestMsiAsync(string code,string version,bool confirmed,
+        Func<ProcessStartInfo,Task> run,CancellationToken token)
+    {
+        if (!confirmed || token.IsCancellationRequested || !Guid.TryParseExact(code,"B",out var id) ||
+            id==Guid.Empty || string.IsNullOrWhiteSpace(version)) return false;
+        var flow=RemovalFlow.Windows() with {Launch=async (start,ct)=>
+        {
+            ct.ThrowIfCancellationRequested();
+            await run(start).ConfigureAwait(false);
+            return 0;
+        }};
+        try
+        {
+            var original=flow.Read(false,token);
+            var matches=original.Items.Where(item=>item is {Type:"MSI",Name:"LocalSweep",Publisher:"LocalSweep",
+                Registration:{View:RegistryView.Registry64,Hive:RegistryHive.LocalMachine} reg} &&
+                item.Version==version && reg.Key.Equals(code,StringComparison.OrdinalIgnoreCase)).ToArray();
+            return matches is [var selected] &&
+                (await flow.RunAsync(original,selected,true,token).ConfigureAwait(false)).Removed;
+        }
+        catch (OperationCanceledException) { return false; }
+    }
+}

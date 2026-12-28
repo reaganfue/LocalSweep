@@ -13,12 +13,13 @@ internal static class DeepWindowChecks
             Guid.NewGuid().ToString("N")))).FullName;
         string Full(string path)=>Path.Combine(folder,path);
         var roots=new RuleRoots(Full("Local"),Full("Roaming"),folder,Full("Windows"),Full("ProgramData"));
-        var files=new[]{@"Local\D3DSCache\compiled.bin",@"Downloads\desktop-setup.exe",
+        var files=new[]{@"Local\D3DSCache\compiled.bin",@"Downloads\desktop.msix",
             @"Downloads\report.xlsx",@"project\package.json",@"project\.next\cache\webpack\build\0.pack"};
+        var original=files.ToDictionary(path=>path,path=>path.EndsWith(".msix") ? InstallerChecks.Package() : new byte[120]);
         foreach (var path in files)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Full(path))!);
-            File.WriteAllBytes(Full(path),new byte[120]);
+            File.WriteAllBytes(Full(path),original[path]);
             File.SetCreationTimeUtc(Full(path),DateTime.UtcNow.AddDays(-120));
             File.SetLastWriteTimeUtc(Full(path),DateTime.UtcNow.AddDays(-120));
         }
@@ -51,7 +52,8 @@ internal static class DeepWindowChecks
             save("deep8",win);
             Press("SelectVisible");
             int selected=list.Items.Cast<CandidateRow>().Count(row=>row.File.CanSelect);
-            require(selected>=2 && Get<TextBlock>("SelectedSize").Text==Units.Format(selected*120),"D8 skip held build tools");
+            require(selected>=2 && Get<TextBlock>("SelectedSize").Text==Units.Format((selected-1)*120+original[files[1]].Length),
+                "D8 skip held build tools");
             option.IsChecked=false;
             Press("NavSimulation");
             win.UpdateLayout();
@@ -88,7 +90,7 @@ internal static class DeepWindowChecks
             Press("NavPreview");
             require(option.IsChecked==true && list.Items.Count==3 && test.Calls.Count==selected &&
                 test.Calls.All(i=>i.Confirmed),"D8 mock dispatch and rescan use original mode");
-            require(files.All(f=>File.ReadAllBytes(Full(f)).SequenceEqual(new byte[120])),"S no fixture moved or removed");
+            require(files.All(f=>File.ReadAllBytes(Full(f)).SequenceEqual(original[f])),"S no fixture moved or removed");
         }
         finally {win.Close();}
     }

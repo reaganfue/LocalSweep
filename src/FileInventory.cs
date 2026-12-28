@@ -3,7 +3,7 @@ using System.IO;
 
 namespace LocalSweep;
 
-internal sealed record IndexedFile(string Path,long Size,DateTime Modified)
+internal sealed partial record IndexedFile(string Path,long Size,DateTime Modified)
 {
     internal FileIdentity Identity { get; init; }
     internal DateTime Created { get; init; }
@@ -25,6 +25,7 @@ internal sealed class FileInventory
     }
 
     private readonly Dictionary<string,Folder> folders=new(StringComparer.Ordinal);
+    private readonly SizeIndex sizes;
     internal string Root { get; }
     internal IndexedFile[] Files { get; }
     internal long Bytes => folders[Root].Bytes;
@@ -135,6 +136,7 @@ internal sealed class FileInventory
             }
         }
         Files=all.ToArray();
+        sizes=new SizeIndex(Files);
         token.ThrowIfCancellationRequested();
     }
 
@@ -146,9 +148,37 @@ internal sealed class FileInventory
             .OrderByDescending(row=>row.Size).ThenBy(row=>row.Path,StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    internal IndexedFile[] Large(long minBytes,string query)
+    internal IndexedFile[] Large(long minBytes,string query,CancellationToken token=default) =>
+        sizes.Large(minBytes,query,token);
+}
+
+// Sort references once on the scan worker. Preserve enumeration order for duplicate comparisons.
+internal sealed class SizeIndex(IndexedFile[] files)
+{
+    private readonly IndexedFile[] ordered=files.OrderByDescending(f=>f.Size)
+        .ThenBy(f=>f.Path,StringComparer.OrdinalIgnoreCase).ToArray();
+
+    internal IndexedFile[] Large(long minBytes,string query,CancellationToken token=default)
     {
-        return Files.Where(f=>f.Size>=minBytes && f.Path.Contains(query,StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(f=>f.Size).ThenBy(f=>f.Path,StringComparer.OrdinalIgnoreCase).ToArray();
+        token.ThrowIfCancellationRequested();
+        // First file below the inclusive minimum. Search only the eligible prefix.
+        int start=0,end=ordered.Length;
+        while (start<end)
+        {
+            int middle=start+(end-start)/2;
+            if (ordered[middle].Size>=minBytes) start=middle+1;
+            else end=middle;
+        }
+        if (start==0) return [];
+        return query.Length==0 ? ordered[..start] : Search(start,query,token);
+    }
+
+    private IndexedFile[] Search(int count,string query,CancellationToken token)
+    {
+        return ordered.Take(count).Where(file=>
+        {
+            token.ThrowIfCancellationRequested();
+            return file.Path.Contains(query,StringComparison.OrdinalIgnoreCase);
+        }).ToArray();
     }
 }

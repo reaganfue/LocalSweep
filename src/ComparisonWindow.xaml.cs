@@ -31,6 +31,7 @@ public partial class ComparisonWindow : Window
         report=comparison;
         rows=report.Changes.OrderByDescending(d=>d.Chosen).ThenBy(d=>d.Kind).Select(d=>new Row(d)).ToArray();
         InitializeComponent();
+        Viewport.Fit(this);
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         var source=report.Previous;

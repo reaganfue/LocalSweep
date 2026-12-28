@@ -13,6 +13,7 @@ public partial class ExclusionsWindow : Window
     {
         this.review = review;
         InitializeComponent();
+        Viewport.Fit(this);
         Refresh(@"例如 C:\Temp\Logs。路徑依文字比對，不檢查檔案是否存在。");
     }
 

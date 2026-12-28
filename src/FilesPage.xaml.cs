@@ -4,21 +4,22 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace LocalSweep;
 
+// Compute presentation text only when a virtualized row binds to the indexed file.
+internal sealed partial record IndexedFile
+{
+    public string Name => System.IO.Path.GetFileName(Path);
+    public string Amount => Units.Format(Size);
+    public string ModifiedText => "修改時間  "+Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
+    public string Detail => $"{Path}\n{Size:N0} 位元組　{ModifiedText}";
+}
+
 public partial class FilesPage : UserControl
 {
-    private sealed record FileLine(IndexedFile File)
-    {
-        public string Path => File.Path;
-        public string Name => System.IO.Path.GetFileName(Path);
-        public string Amount => Units.Format(File.Size);
-        public string Modified => "修改時間  "+File.Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
-        public string Detail => $"{Path}\n{File.Size:N0} 位元組　{Modified}";
-    }
-
     private sealed record GroupLine(DuplicateGroup Group,int Number)
     {
         public string Label => $"第 {Number:N0} 組　{Group.Files.Length:N0} 份";
@@ -30,6 +31,8 @@ public partial class FilesPage : UserControl
     private const string InvalidMinimum="請輸入 0 以上的整數，最大為 8,796,093,022,207 MiB。";
     private FileInventory? inventory;
     private CancellationTokenSource? active;
+    private CancellationTokenSource? filtering;
+    private bool resumeFilter;
     private bool initialized;
     private readonly Stack<string> parents=new();
 
@@ -45,12 +48,23 @@ public partial class FilesPage : UserControl
 
     internal void Activate(string path)
     {
+        if (resumeFilter) RefreshLarge();
         if (initialized) return;
         initialized=true;
         FileRoot.Text=path;
     }
 
     internal void Stop()
+    {
+        if (filtering!=null)
+        {
+            filtering.Cancel();
+            resumeFilter=true;
+        }
+        CancelOperation();
+    }
+
+    private void CancelOperation()
     {
         if (active is not { IsCancellationRequested:false }) return;
         active.Cancel();
@@ -59,7 +73,7 @@ public partial class FilesPage : UserControl
         status.Text="正在取消，等待目前的讀取結束…";
     }
 
-    private void CancelClick(object sender,RoutedEventArgs e) => Stop();
+    private void CancelClick(object sender,RoutedEventArgs e) => CancelOperation();
     private void ScanClick(object sender,RoutedEventArgs e) => Start(false);
     private void CompareClick(object sender,RoutedEventArgs e) => Start(true);
 
@@ -100,9 +114,12 @@ public partial class FilesPage : UserControl
                n<=long.MaxValue/mib ? n*mib : null;
     }
 
+    internal IndexedFile? ReviewedFile => active!=null || filtering!=null ? null :
+        (LargePane.IsVisible ? LargeList.SelectedItem : DupePane.IsVisible ? CopyList.SelectedItem : null) as IndexedFile;
     private void RefreshActions()
     {
         bool busy=active!=null;
+        ReviewSelected.IsEnabled=!busy;
         FileRoot.IsEnabled=ChooseRoot.IsEnabled=LargeTab.IsEnabled=DupeTab.IsEnabled=MapTab.IsEnabled=!busy;
         LargeMin.IsEnabled=PathQuery.IsEnabled=DupeMin.IsEnabled=!busy;
         ScanFiles.Visibility=Visible(!busy);
@@ -202,22 +219,42 @@ public partial class FilesPage : UserControl
         }
     }
 
-    private void RefreshLarge()
+    private async void RefreshLarge()
     {
+        filtering?.Cancel();
+        filtering=null;
+        resumeFilter=false;
         LargeList.ItemsSource=null;
         if (Minimum(LargeMin) is not long minimum) LargeStatus.Text=InvalidMinimum;
-        else if (inventory==null) LargeStatus.Text="掃描後可依大小與完整路徑篩選。設為 0 MiB 可查看所有檔案。";
+        else if (inventory is not { } snapshot) LargeStatus.Text="掃描後可依大小與完整路徑篩選。設為 0 MiB 可查看所有檔案。";
         else
         {
-            var files=inventory.Large(minimum,PathQuery.Text);
-            LargeList.ItemsSource=files.Select(file=>new FileLine(file)).ToArray();
-            LargeStatus.Text=files.Length==0 ? "沒有符合條件的檔案，請調低大小門檻或清除搜尋。" :
-                $"符合 {files.Length:N0} 個檔案　·　依檔案大小遞減";
+            using var request=new CancellationTokenSource();
+            filtering=request;
+            var token=request.Token;
+            var query=PathQuery.Text;
+            LargeStatus.Text="正在篩選檔案…";
+            try
+            {
+                // Let queued edits invalidate this request before starting background work.
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                if (token.IsCancellationRequested) return;
+                var files=await Task.Run(()=>snapshot.Large(minimum,query,token),token);
+                if (token.IsCancellationRequested || inventory!=snapshot || filtering!=request) return;
+                LargeList.ItemsSource=files;
+                LargeStatus.Text=files.Length==0 ? "沒有符合條件的檔案，請調低大小門檻或清除搜尋。" :
+                    $"符合 {files.Length:N0} 個檔案　·　依檔案大小遞減";
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally
+            {
+                if (filtering==request) filtering=null;
+            }
         }
     }
 
     private void GroupChanged(object sender,SelectionChangedEventArgs e) =>
-        CopyList.ItemsSource=(GroupList.SelectedItem as GroupLine)?.Group.Files.Select(file=>new FileLine(file)).ToArray();
+        CopyList.ItemsSource=(GroupList.SelectedItem as GroupLine)?.Group.Files;
 
     private void ShowFolder(string? path)
     {

@@ -40,6 +40,20 @@
                             </DockPanel>
                             <TextBlock Text="{Binding File.Path}" TextWrapping="Wrap" Margin="0,3" FontSize="13" Foreground="#244F9B"/>
                             <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                            <Expander Header="{Binding ChildSummary}" Margin="0,5,0,0">
+                                <Expander.Style>
+                                    <Style TargetType="Expander">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasChildren}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Expander.Style>
+                                <ListBox ItemsSource="{Binding Children}" MaxHeight="152" FontSize="13"
+                                         AutomationProperties.Name="目錄中的相對路徑"/>
+                            </Expander>
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>

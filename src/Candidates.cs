@@ -60,29 +60,16 @@ public sealed partial class Scanner
         ];
     }
 
-    private static readonly HashSet<string> ProtectedNames=new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Login Data", "Login Data For Account", "Cookies", "History", "Bookmarks", "Bookmarks.bak",
-        "Web Data", "Local State", "Preferences", "Secure Preferences", "Extensions", "Local Storage",
-        "IndexedDB", "Service Worker", "Session Storage", "Sessions", "workspaceStorage", "globalStorage",
-        "logins.json", "key4.db", "places.sqlite", "cookies.sqlite", "prefs.js", "formhistory.sqlite"
-    };
-
     internal static bool AllowedExtension(FileInfo file, Rule rule)
     {
         if (rule.TopOnly && !string.Equals(file.DirectoryName,rule.Root,StringComparison.OrdinalIgnoreCase) ||
             rule.Prefix!=null && !file.Name.StartsWith(rule.Prefix,StringComparison.OrdinalIgnoreCase) ||
             rule.Extensions!=null && !rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase))
             return false;
+        if (ProtectedPaths.Contains(file.FullName,rule)) return false;
         if (rule.DeepRoots!=null) return DeepRules.NameMatches(file,rule);
         if (rule.Id is "user.temp" or "windows.temp" && file.Name.StartsWith("MSI",StringComparison.OrdinalIgnoreCase)
             && file.Extension.Equals(".log",StringComparison.OrdinalIgnoreCase)) return false;
-        if (rule.Group is "瀏覽器" or "應用程式")
-        {
-            var relative=Path.GetRelativePath(rule.Root,file.FullName);
-            foreach (var part in relative.Split('\\'))
-                if (ProtectedNames.Contains(part) || ProtectedNames.Contains(part.Split('-')[0])) return false;
-        }
         return true;
     }
 
@@ -164,15 +151,18 @@ public sealed partial class Scanner
                         if (match==null || match.Access==RuleAccess.Protected ||
                             !Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now,match.MinDays) || !seen.Add(file.FullName)) continue;
                         var identity=FileIdentity.Read(file.FullName);
+                        var candidate=new Candidate(file.FullName,file.Length,file.LastWriteTimeUtc,match)
+                        {
+                            Created=file.CreationTimeUtc, Identity=identity
+                        };
+                        if (match.Id=="deep.installers" && InstallerEvidence.Block(candidate) is { } reason)
+                            match=match with {Access=RuleAccess.AnalyzeOnly,Impact=Impact.Blocked,Reason=reason};
                         string? hold=match.Access==RuleAccess.AnalyzeOnly ? null :
                             !fixedDrive ? "僅可回收本機固定磁碟上的檔案。" :
                             identity==null ? "無法確認檔案身分或存在硬連結。" :
                             (file.Attributes & FileAttributes.ReadOnly)!=0 ? "這是唯讀檔案。" :
                             usage.Check(match,file.FullName);
-                        items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,match)
-                        {
-                            Created=file.CreationTimeUtc, Identity=identity, Hold=hold
-                        });
+                        items.Add(candidate with {Rule=match,Hold=hold});
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; readErrors++; }

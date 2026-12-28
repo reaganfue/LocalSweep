@@ -35,7 +35,7 @@
                             <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
                         </DockPanel>
                         <TextBlock Text="{Binding Path}" TextWrapping="Wrap" FontSize="13" Margin="0,3" Foreground="#324F7A"/>
-                        <TextBlock Text="{Binding Modified}" Style="{StaticResource Caption}"/>
+                        <TextBlock Text="{Binding ModifiedText}" Style="{StaticResource Caption}"/>
                     </StackPanel>
                 </Grid>
             </DataTemplate>
@@ -107,7 +107,7 @@
                     <Button Name="LargeTab" Content="大型檔案" Click="SwitchTab" Style="{StaticResource Section}" Tag="active"/>
                     <Button Name="DupeTab" Content="重複檔案" Click="SwitchTab" Style="{StaticResource Section}"/>
                     <Button Name="MapTab" Content="空間分布圖" Click="SwitchTab" Style="{StaticResource Section}"/>
-                    <TextBlock Text="唯讀分析" Style="{StaticResource Caption}" HorizontalAlignment="Right" Margin="0,0,5,0"/>
+                    <Button Name="ReviewSelected" Content="核對所選檔案…" HorizontalAlignment="Right" ToolTip="從大型或重複檔案清單選擇個人檔案，另行演練及確認"/>
                 </DockPanel>
                 <Grid>
                     <DockPanel Name="LargePane">

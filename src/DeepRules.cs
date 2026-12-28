@@ -38,13 +38,13 @@ internal static class DeepRules
         // earlier traversal succeeding, or on how the directory name was capitalized.
         if (Scanner.Within(path,roots.Profile) &&
             Scanner.Within(path,Path.Combine(roots.Profile,RuleCatalog.BunCache))) return false;
-        return !path.Split('\\').Any(IgnoreTrees.Contains);
+        return !path.Split('\\').Any(IgnoreTrees.Contains) && !ProtectedPaths.IsSensitiveTree(path);
     }
 
     private static Rule? Installer(RuleRoots roots,string? dir)
     {
         if (string.IsNullOrWhiteSpace(dir) || !SafeRoot(dir,roots) || dir.Equals(roots.Profile,Ignore)) return null;
-        return new(dir,"下載的安裝檔","可能是唯一的離線安裝檔或尚待完成的下載。請先確認來源及用途。")
+        return new(dir,"下載的安裝檔","已核對安裝格式，仍可能是唯一的離線安裝檔。請先確認來源及用途。")
         {
             Id="deep.installers",Group="安裝檔",Access=RuleAccess.Confirm,Impact=Impact.Confirm,
             TopOnly=true,MinDays=30,DeepRoots=roots

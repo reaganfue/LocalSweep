@@ -43,6 +43,12 @@ internal static class FilesWindowChecks
                 var input=Get<TextBox>("FileRoot");
                 for (int i=0;i<400 && !input.IsEnabled;i++) await Task.Delay(25);
                 require(input.IsEnabled,"L10 operation settled");
+                await WaitForFilter();
+            }
+            async Task WaitForFilter()
+            {
+                for (int i=0;i<400 && Read("LargeStatus").Contains("正在篩選");i++) await Task.Delay(25);
+                require(!Read("LargeStatus").Contains("正在篩選"),"PERF filter settled");
                 win.UpdateLayout();
             }
             string root=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","files-ui",
@@ -88,7 +94,12 @@ internal static class FilesWindowChecks
             await Wait();
             require(large.IsVisible && large.Items.Count==4 && Read("FileStatus").Contains("5 MiB"),
                 "L10 inclusive 1 MiB, exact recursive size");
+            Enter("PathQuery","Archive");
+            Enter("PathQuery","Trailer");
             Enter("PathQuery",@"相片\原圖");
+            require(large.Items.Count==0 && Read("LargeStatus").Contains("正在篩選"),
+                "PERF typing yields to UI before publishing results");
+            await WaitForFilter();
             var row=Visuals<TextBlock>(large).Select(t=>t.Text).ToArray();
             require(large.Items.Count==1 && row.Contains(third) && row.Contains("1 MiB") &&
                 row.Any(s=>s.Contains(File.GetLastWriteTime(third).ToString("yyyy/MM/dd HH:mm:ss"))),
@@ -97,8 +108,30 @@ internal static class FilesWindowChecks
             Enter("LargeMin","-1");
             require(large.Items.Count==0 && Read("LargeStatus").Contains("整數"),"L10 invalid minimum clears stale results");
             Enter("LargeMin","0");
+            await WaitForFilter();
             require(large.Items.Count==7,"L10 zero threshold includes empty files");
+            Enter("PathQuery","Trailer");
+            click((Button)win.FindName("NavHome"));
+            click((Button)win.FindName("NavFiles"));
+            await WaitForFilter();
+            require(large.Items.Count==1 && Visuals<TextBlock>(large).Any(t=>t.Text==other),
+                "PERF returning resumes the newest filter only");
+            Enter("PathQuery","");
+            await WaitForFilter();
+            require(large.Items.Count==7,"PERF clearing a filter returns all seven rows");
             save("large10",win);
+            Enter("PathQuery","Trailer");
+            Press("DupeTab");
+            Press("FindCopies");
+            Press("CancelFiles");
+            for (int i=0;i<400 && !Get<TextBox>("FileRoot").IsEnabled;i++) await Task.Delay(25);
+            Press("LargeTab");
+            await win.Dispatcher.InvokeAsync(win.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+            for (int i=0;i<100 && Read("LargeStatus").Contains("正在篩選");i++) await Task.Delay(25);
+            require(large.Items.Count==1 && ((IndexedFile)large.Items[0]).Path==other &&
+                !Read("LargeStatus").Contains("正在篩選"),"PERF canceling duplicate scan preserves pending path filter");
+            Enter("PathQuery","");
+            await WaitForFilter();
             Press("DupeTab");
             Enter("DupeMin","1");
             require(groups.Items.Count==0 && Read("DupeNote").Contains("讀取"),"F10 no comparison until explicit action");
@@ -154,7 +187,13 @@ internal static class FilesWindowChecks
             save("mapCompact10",win);
             Press("MapBack");
             require(Read("MapPath")==root && list.Items.Count==7,"V10 back to snapshot root");
+            Press("LargeTab");
+            Enter("PathQuery","Archive");
             Enter("FileRoot",empty);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
+            require(large.Items.Count==0 && Read("LargeStatus").Contains("掃描後"),
+                "PERF root change discards even a queued search");
+            Press("MapTab");
             require(list.Items.Count==0 && map.Children.Count==0 && groups.Items.Count==0 && large.Items.Count==0,
                 "L10 F10 V10 a changed path invalidates every pane");
             Press("ScanFiles");

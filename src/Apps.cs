@@ -66,6 +66,7 @@ internal sealed record AppInventory(AppEntry[] Items,int Errors=0)
 internal sealed record AppServices(Func<CancellationToken,AppInventory> Read,Func<string,string?> ProductName,
     Action<ProcessStartInfo> Launch,RuleRoots Roots)
 {
+    internal Func<AppEntry,CancellationToken,bool>? ReserveMsi { get; init; }
     internal AppDispatch Uninstall(AppInventory original,AppEntry selected,bool confirmed,CancellationToken token)
     {
         if (!confirmed) return AppDispatch.Cancelled;
@@ -78,7 +79,7 @@ internal sealed record AppServices(Func<CancellationToken,AppInventory> Read,Fun
         var action=AppDispatch.Settings;
         if (selected is {Hive:RegistryHive.LocalMachine,WindowsInstaller:true,Key.Length:38} &&
             Guid.TryParseExact(selected.Key,"B",out var id) && id!=Guid.Empty &&
-            original.UniqueProduct(id) && current.UniqueProduct(id))
+            original.UniqueProduct(id) && current.UniqueProduct(id) && !RemovalWindows.ProtectedName(selected.Name))
         {
             var code=id.ToString("B").ToUpperInvariant();
             string? name;
@@ -87,6 +88,7 @@ internal sealed record AppServices(Func<CancellationToken,AppInventory> Read,Fun
                 or DllNotFoundException or EntryPointNotFoundException) { name=null; }
             if (name==selected.Name && Path.IsPathFullyQualified(Environment.SystemDirectory))
             {
+                if(ReserveMsi!=null && !ReserveMsi(selected,token)) return AppDispatch.Stale;
                 start=new(Path.Combine(Environment.SystemDirectory,"msiexec.exe")) { UseShellExecute=false };
                 start.ArgumentList.Add("/x");
                 start.ArgumentList.Add(code);

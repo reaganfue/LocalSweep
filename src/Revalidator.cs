@@ -57,6 +57,8 @@ public static class Revalidator
             if (!snapshot.CanSelect) return Skipped(snapshot.Hold ?? snapshot.AccessText+"，禁止納入清理。");
             bool eligible = Scanner.Old(current.Created,current.Modified,now,rule.MinDays);
             var state = !SameAttributes(current,snapshot) ? FileState.Changed : eligible ? FileState.Matched : FileState.Skipped;
+            if (state==FileState.Matched && rule.Id=="deep.installers" && InstallerEvidence.Block(current) is { } blocked)
+                return Skipped(blocked);
             if (state==FileState.Matched && usage.Check(rule,path) is { } reason) return Skipped(reason);
             return new(snapshot,state,current,eligible,eligible
                 ? $"建立及修改時間都已超過 {rule.MinDays} 天。"

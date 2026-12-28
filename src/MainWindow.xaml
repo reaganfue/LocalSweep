@@ -13,7 +13,7 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="196"/><ColumnDefinition/></Grid.ColumnDefinitions>
         <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="15,26,15,18">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="7,0,0,36">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="7,0,0,18">
                     <Border CornerRadius="11" Background="{StaticResource Blue}" Width="37" Height="37">
                         <Viewbox Margin="7"><Canvas Width="24" Height="24">
                             <Path Fill="White" Data="M12,1 L24,7 12,13 0,7Z"/>
@@ -29,8 +29,9 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.10" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v1.0.0" ToolTip="掃描與演練只讀取檔案。清理與復原都會再次要求確認。" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
                         <StackPanel Orientation="Horizontal">
@@ -82,7 +83,32 @@
                             <TextBlock Text="清理紀錄"/>
                         </StackPanel>
                     </Button>
+                    <Button Name="NavExtended" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="進階清理">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8B7;" FontSize="18" Width="32"/>
+                            <TextBlock Text="進階清理"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavMaintenance" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="系統維護">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE90F;" FontSize="18" Width="32"/>
+                            <TextBlock Text="系統維護"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavStatus" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="即時監控">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D9;" FontSize="18" Width="32"/>
+                            <TextBlock Text="即時監控"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavArchive" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="設定與紀錄">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE713;" FontSize="18" Width="32"/>
+                            <TextBlock Text="設定與紀錄"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
+                </ScrollViewer>
             </DockPanel>
         </Border>
         <Grid Grid.Column="1" Margin="31,23,31,24">
@@ -246,6 +272,7 @@
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                             <Button DockPanel.Dock="Right" Click="Navigate" Name="GoPreview" Foreground="{StaticResource Blue}" Content="查看清理預覽  →" Padding="10,6"/>
+                            <Button DockPanel.Dock="Right" Click="ReviewUsage" Content="核對所選…" ToolTip="選取一筆個人檔案或目錄，再核對回收清單"/>
                             <Button DockPanel.Dock="Left" Name="ByFolder" Content="本層項目" Click="ChangeView"/>
                             <Button DockPanel.Dock="Left" Name="BySize" Content="大型檔案" Click="ChangeView" Margin="5,0,0,0"/>
                             <TextBlock/>
