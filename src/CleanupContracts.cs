@@ -20,7 +20,9 @@ internal sealed record WorkItem(Candidate File, RecycleReceipt? Restore=null, st
 {
     public string Name => System.IO.Path.GetFileName(File.Path);
     public string Amount => Units.Format(File.Size);
-    public string Detail => File.Rule.Category+"　·　"+(ImpactNote ?? File.Rule.Reason);
+    internal bool Confirmed { get; init; }
+    public string Detail => File.Rule.Category+"　·　"+(ImpactNote ?? File.Rule.Reason)+
+        (Restore==null && File.Rule.Access==RuleAccess.Confirm ? "　·　需額外確認" : "");
 }
 
 // Read-only scanners never receive this capability. Tests supply only an in-memory implementation.

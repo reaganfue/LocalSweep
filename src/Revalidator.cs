@@ -11,7 +11,10 @@ public static class Revalidator
     public static FileState Inspect(Candidate snapshot, string scope, DateTime now) =>
         Observe(snapshot,scope,now).State;
 
-    public static Finding Observe(Candidate snapshot, string scope, DateTime now)
+    public static Finding Observe(Candidate snapshot, string scope, DateTime now) =>
+        Observe(snapshot,scope,now,new UsageGuard());
+
+    internal static Finding Observe(Candidate snapshot, string scope, DateTime now,UsageGuard usage)
     {
         Finding Skipped(string why) => new(snapshot,FileState.Skipped,null,false,why);
         Finding Unknown(string why) => new(snapshot,FileState.Unknown,null,null,why);
@@ -48,11 +51,13 @@ public static class Revalidator
                 Created=file.CreationTimeUtc,
                 Identity=snapshot.Identity==null ? null : FileIdentity.Read(path)
             };
-            bool eligible = Scanner.Old(current.Created,current.Modified,now);
+            if (!snapshot.CanSelect) return Skipped(snapshot.Hold ?? snapshot.AccessText+"，禁止納入清理。");
+            bool eligible = Scanner.Old(current.Created,current.Modified,now,rule.MinDays);
             var state = !SameAttributes(current,snapshot) ? FileState.Changed : eligible ? FileState.Matched : FileState.Skipped;
+            if (state==FileState.Matched && usage.Check(rule,path) is { } reason) return Skipped(reason);
             return new(snapshot,state,current,eligible,eligible
-                ? "建立及修改時間都已超過 7 天。"
-                : "建立或修改時間未超過 7 天，或日期無效。");
+                ? $"建立及修改時間都已超過 {rule.MinDays} 天。"
+                : $"建立或修改時間未超過 {rule.MinDays} 天，或日期無效。");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(snapshot,FileState.Missing,null,false,"檔案或所在目錄已不存在。"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
@@ -70,12 +75,13 @@ public static class Revalidator
         => Task.Run(() =>
         {
             var results = new Finding[files.Length];
+            var usage=new UsageGuard();
             var now = DateTime.UtcNow;
             var timer = Stopwatch.StartNew();
             for (int i=0; i<files.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
-                results[i] = Observe(files[i],scope,now);
+                results[i] = Observe(files[i],scope,now,usage);
                 if (timer.ElapsedMilliseconds >= 100 || i+1 == files.Length)
                 {
                     progress?.Report(i+1);

@@ -24,7 +24,8 @@ internal static class SimulationWindowChecks
         var root = Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","simulation",
             Guid.NewGuid().ToString("N")))).FullName;
         var rules = Scanner.StandardRules().Where(r => r.Category is "Chrome 快取" or "使用者暫存" or "錯誤傾印")
-            .Select(r => r with { Root = Directory.CreateDirectory(Path.Combine(root,r.Category)).FullName }).ToArray();
+            .Select(r => r with { Root = Directory.CreateDirectory(Path.Combine(root,r.Category)).FullName,
+                Owners="", LockPath=null }).ToArray();
         var now = DateTime.UtcNow;
         string Sample(string category, string name, int size, int days)
         {

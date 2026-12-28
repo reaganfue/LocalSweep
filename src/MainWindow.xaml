@@ -29,7 +29,7 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.6" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v0.7" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
@@ -219,7 +219,7 @@
                                 <TextBlock Text="&#xE9D5;" FontFamily="{StaticResource Symbols}" Foreground="#008779" FontSize="17" HorizontalAlignment="Center"/>
                             </Border>
                             <StackPanel>
-                                <TextBlock Text="候選檔案大小" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="已辨識檔案大小" Style="{StaticResource Caption}" ToolTip="包含僅分析及暫停項目。請到清理預覽查看可勾選容量。"/>
                                 <TextBlock Name="CandidateSize" FontSize="21" Margin="0,4,0,0" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </DockPanel>
@@ -269,60 +269,191 @@
                 </Border>
             </Grid>
             <Grid Grid.Row="3" Name="PreviewPanel" Visibility="Collapsed">
-                <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <Border Style="{StaticResource Card}" Padding="16,12">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-                            <Button Name="ManageExclusions" DockPanel.Dock="Right" Content="排除清單" Click="ManageClick" Padding="11,5" Style="{StaticResource Outline}" Margin="10,0,0,0" ToolTip="管理本次排除，關閉程式即清空"/>
-                            <Button Name="ClearSelected" DockPanel.Dock="Right" Content="取消勾選" Click="ToggleAll" Padding="9,5"/>
-                            <Button Name="SelectVisible" DockPanel.Dock="Right" Content="勾選此分類" Click="ToggleAll" Foreground="{StaticResource Blue}" Padding="9,5"/>
-                            <ComboBox Name="Categories" DockPanel.Dock="Left" MinWidth="182" VerticalContentAlignment="Center" Padding="8,6" AutomationProperties.Name="篩選分類" SelectionChanged="FilterPreview"/>
-                            <TextBlock/>
-                        </DockPanel>
-                        <TextBlock Name="PreviewNote" DockPanel.Dock="Bottom" Style="{StaticResource Caption}" Margin="4,10,4,2" TextWrapping="Wrap"/>
-                        <Grid>
-                            <ListBox Name="PreviewList" AutomationProperties.Name="清理候選">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <DockPanel>
-                                            <Button DockPanel.Dock="Right" Name="ShowDetails" Content="明細" Click="DetailsClick"
-                                                    Foreground="{StaticResource Blue}" Padding="8,5" Margin="0,0,4,0" VerticalAlignment="Center"
-                                                    ToolTip="檢視入選條件、時間或排除此項"/>
-                                            <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Margin="8,10,12,10" ToolTip="{Binding File.Path}" AutomationProperties.Name="{Binding Name}">
-                                                <Grid Margin="10,0,0,0">
-                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="104"/></Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <DockPanel>
-                                                            <Border DockPanel.Dock="Left" Background="#EBF2FF" CornerRadius="5" Padding="7,3" Margin="0,0,9,0">
-                                                                <TextBlock Text="{Binding File.Rule.Category}" Foreground="#245AC6" FontSize="12"/>
-                                                            </Border>
-                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                        </DockPanel>
-                                                        <TextBlock Text="{Binding File.Path}" Margin="0,4,0,1" TextTrimming="CharacterEllipsis" Style="{StaticResource Caption}"/>
-                                                        <TextBlock Text="{Binding File.Rule.Reason}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                        <TextBlock Text="{Binding Volume}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
-                                                        <TextBlock Text="{Binding Date}" Style="{StaticResource Caption}" Margin="0,4,0,0" HorizontalAlignment="Right" ToolTip="最後修改日期"/>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </CheckBox>
-                                        </DockPanel>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
-                            <TextBlock Name="PreviewEmpty" TextAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                        </Grid>
-                    </DockPanel>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Border Style="{StaticResource Card}" Padding="0,9" Margin="0,0,0,10">
+                    <UniformGrid Columns="4">
+                        <StackPanel Margin="17,0" ToolTip="已扣除本次排除的檔案。切換分類不會改變這些容量。">
+                            <TextBlock Text="全部已辨識" Style="{StaticResource Caption}"/>
+                            <TextBlock Name="IdentifiedSize" FontSize="18" FontWeight="Bold"/>
+                        </StackPanel>
+                        <Border BorderThickness="1,0,0,0" BorderBrush="{StaticResource Line}" Padding="16,0"
+                                ToolTip="含需額外確認的檔案。實際納入項目由清理策略與最後核對決定。">
+                            <StackPanel>
+                                <TextBlock Text="可勾選" Style="{StaticResource Caption}"/>
+                                <TextBlock Name="ActionableSize" FontSize="18" FontWeight="Bold" Foreground="#08735F"/>
+                            </StackPanel>
+                        </Border>
+                        <Border BorderThickness="1,0,0,0" BorderBrush="{StaticResource Line}" Padding="16,0"
+                                ToolTip="僅統計容量，不列入清理。">
+                            <StackPanel>
+                                <TextBlock Text="僅分析" Style="{StaticResource Caption}"/>
+                                <TextBlock Name="AnalysisOnlySize" FontSize="18" FontWeight="Bold" Foreground="#485F87"/>
+                            </StackPanel>
+                        </Border>
+                        <Border BorderThickness="1,0,0,0" BorderBrush="{StaticResource Line}" Padding="16,0"
+                                ToolTip="例如程式仍開啟、檔案鎖定或狀態不明。請查看明細，排除原因後再重新掃描。">
+                            <StackPanel>
+                                <TextBlock Text="暫停" Style="{StaticResource Caption}"/>
+                                <TextBlock Name="HeldSize" FontSize="18" FontWeight="Bold" Foreground="#9A530C"/>
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
                 </Border>
-                <Border Style="{StaticResource Card}" Grid.Row="1" Margin="0,14,0,0" Padding="18,14" Background="#EAF1FF" BorderBrush="#D6E4FF">
+                <Border Grid.Row="1" Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="27*" MinWidth="195" MaxWidth="270"/>
+                            <ColumnDefinition Width="73*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Background="#FAFBFE" CornerRadius="14,0,0,14">
+                            <DockPanel Margin="6,8,4,6">
+                                <Grid DockPanel.Dock="Top" Margin="5,0,6,6">
+                                    <ComboBox Name="Categories" VerticalContentAlignment="Center" Padding="8,5" Height="34"
+                                              AutomationProperties.Name="篩選分類" SelectionChanged="FilterPreview"/>
+                                    <TextBlock Name="GroupLabel" Margin="10,0,24,0" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                                <TreeView Name="CategoryTree" AutomationProperties.Name="分類與可選檔案"
+                                          SelectedItemChanged="PickCategory" Background="Transparent" BorderThickness="0"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                    <TreeView.Resources>
+                                        <Style TargetType="TreeViewItem">
+                                            <Setter Property="IsExpanded" Value="{Binding Expanded,Mode=TwoWay}"/>
+                                            <Setter Property="IsSelected" Value="{Binding Selected,Mode=TwoWay}"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="TreeViewItem">
+                                                        <StackPanel>
+                                                            <Border Name="Branch" Background="Transparent" CornerRadius="7" Margin="0,1,3,1">
+                                                                <DockPanel>
+                                                                    <ToggleButton Name="Chevron" Focusable="False" Cursor="Hand" Width="22"
+                                                                                  IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+                                                                        <ToggleButton.Template>
+                                                                            <ControlTemplate TargetType="ToggleButton">
+                                                                                <Border Background="Transparent">
+                                                                                    <Path x:Name="Arrow" Data="M 0,0 L 4,4 L 0,8" Stroke="#4A668B" StrokeThickness="1.5"
+                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin=".5,.5"/>
+                                                                                </Border>
+                                                                                <ControlTemplate.Triggers>
+                                                                                    <Trigger Property="IsChecked" Value="True">
+                                                                                        <Setter TargetName="Arrow" Property="RenderTransform">
+                                                                                            <Setter.Value><RotateTransform Angle="90"/></Setter.Value>
+                                                                                        </Setter>
+                                                                                    </Trigger>
+                                                                                </ControlTemplate.Triggers>
+                                                                            </ControlTemplate>
+                                                                        </ToggleButton.Template>
+                                                                    </ToggleButton>
+                                                                    <ContentPresenter x:Name="PART_Header" ContentSource="Header"/>
+                                                                </DockPanel>
+                                                            </Border>
+                                                            <ItemsPresenter Name="ItemsHost" Margin="22,0,0,0"/>
+                                                        </StackPanel>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="HasItems" Value="False"><Setter TargetName="Chevron" Property="Visibility" Value="Collapsed"/></Trigger>
+                                                            <Trigger Property="IsExpanded" Value="False"><Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed"/></Trigger>
+                                                            <Trigger SourceName="Branch" Property="IsMouseOver" Value="True"><Setter TargetName="Branch" Property="Background" Value="#EDF3FC"/></Trigger>
+                                                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Branch" Property="Background" Value="#DDE9FF"/></Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </TreeView.Resources>
+                                    <TreeView.ItemTemplate>
+                                        <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                                            <DockPanel ToolTip="{Binding Hint}" Margin="0,0,3,0">
+                                                <CheckBox Name="CategoryCheck" IsChecked="{Binding Chosen,Mode=OneWay}" IsThreeState="True"
+                                                          Click="ToggleCategory" IsEnabled="{Binding CanSelect}" VerticalContentAlignment="Center"
+                                                          AutomationProperties.Name="{Binding Name}" ToolTipService.ShowOnDisabled="True"
+                                                          ToolTip="{Binding Hint}" Padding="0" Margin="0,0,8,0"/>
+                                                <StackPanel Margin="0,5" Cursor="Hand">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#213A61" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </HierarchicalDataTemplate>
+                                    </TreeView.ItemTemplate>
+                                </TreeView>
+                            </DockPanel>
+                        </Border>
+                        <DockPanel Grid.Column="1" Margin="10,7,10,6">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                <Button Name="ManageExclusions" DockPanel.Dock="Right" Content="排除清單" Click="ManageClick" Padding="11,5"
+                                        Style="{StaticResource Outline}" ToolTip="管理本次排除，關閉程式即清空"/>
+                                <Button Name="SelectVisible" Content="勾選目前清單" Click="ToggleAll" Foreground="{StaticResource Blue}" Padding="9,5" ToolTipService.ShowOnDisabled="True"/>
+                                <Button Name="ClearSelected" Content="取消全部勾選" Click="ToggleAll" Padding="9,5" ToolTipService.ShowOnDisabled="True"
+                                        ToolTip="取消所有分類的勾選，包含篩選後隱藏的檔案。"/>
+                                <TextBlock/>
+                            </DockPanel>
+                            <TextBlock Name="PreviewNote" DockPanel.Dock="Bottom" Style="{StaticResource Caption}" Margin="6,5,4,1"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                            <Border Background="{StaticResource Line}" Height="1" DockPanel.Dock="Top"/>
+                            <Grid>
+                                <ListBox Name="PreviewList" AutomationProperties.Name="清理候選">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="5,6,0,6">
+                                                <Button DockPanel.Dock="Right" Name="ShowDetails" Content="明細" Click="DetailsClick"
+                                                        Foreground="{StaticResource Blue}" Padding="7,5" Margin="6,0,2,0" VerticalAlignment="Center"
+                                                        ToolTip="檢視辨識條件、限制原因或排除此項"/>
+                                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                    <TextBlock Text="{Binding Volume}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="{Binding Date}" Style="{StaticResource Caption}" FontSize="12"
+                                                               Margin="0,4,0,0" HorizontalAlignment="Right" ToolTip="最後修改日期"/>
+                                                </StackPanel>
+                                                <CheckBox Name="ChooseFile" IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
+                                                          IsEnabled="{Binding File.CanSelect}" VerticalContentAlignment="Center" Padding="0" Margin="3,0,10,0"
+                                                          ToolTip="{Binding File.AccessText}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{Binding Name}"/>
+                                                <StackPanel ToolTip="{Binding File.Path}">
+                                                    <DockPanel>
+                                                        <Border Name="AccessTag" Background="#E3F6F1" CornerRadius="5" Padding="6,2" Margin="0,0,7,0">
+                                                            <TextBlock Name="AccessLabel" Text="{Binding File.AccessText}" Foreground="#096E5F" FontSize="12" FontWeight="SemiBold"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                    <DockPanel Margin="0,3,0,1">
+                                                        <TextBlock Text="{Binding File.Rule.Category}" Foreground="#245AC6" FontSize="12" Margin="0,0,9,0"
+                                                                   TextTrimming="CharacterEllipsis" MaxWidth="165" ToolTip="{Binding File.Rule.Category}"/>
+                                                        <TextBlock Text="{Binding Parent}" Style="{StaticResource Caption}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                    <TextBlock Name="Reason" Text="{Binding File.Hold}" Style="{StaticResource Caption}" Foreground="#934C0A"
+                                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding File.Hold}" Value="{x:Null}">
+                                                    <Setter TargetName="Reason" Property="Text" Value="{Binding File.Rule.Reason}"/>
+                                                    <Setter TargetName="Reason" Property="Foreground" Value="{StaticResource Muted}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding File.Rule.Access}" Value="{x:Static local:RuleAccess.Confirm}">
+                                                    <Setter TargetName="AccessTag" Property="Background" Value="#FFF0D7"/>
+                                                    <Setter TargetName="AccessLabel" Property="Foreground" Value="#914C0C"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding File.CanSelect}" Value="False">
+                                                    <Setter TargetName="AccessTag" Property="Background" Value="#FCE8E6"/>
+                                                    <Setter TargetName="AccessLabel" Property="Foreground" Value="#993932"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding File.Rule.Access}" Value="{x:Static local:RuleAccess.AnalyzeOnly}">
+                                                    <Setter TargetName="AccessTag" Property="Background" Value="#EAF0FC"/>
+                                                    <Setter TargetName="AccessLabel" Property="Foreground" Value="#385785"/>
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Name="PreviewEmpty" TextAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            </Grid>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource Card}" Grid.Row="2" Margin="0,10,0,0" Padding="16,10" Background="#EAF1FF" BorderBrush="#D6E4FF">
                     <DockPanel>
                         <Button Name="GoReview" Content="清理複核  →" Click="Navigate" Style="{StaticResource Main}" DockPanel.Dock="Right"
                                 VerticalAlignment="Center" Margin="14,0,0,0" ToolTip="查看所有分類的已勾選檔案"/>
                         <TextBlock Name="SelectedSize" DockPanel.Dock="Right" FontSize="22" FontWeight="Bold" Foreground="#1F55CD"/>
                         <StackPanel>
-                            <TextBlock Name="SelectedCount" FontWeight="SemiBold"/>
-                            <TextBlock Text="僅試算檔案大小，不會刪除檔案，也不代表實際可釋放空間。" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            <TextBlock Name="SelectedCount" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="勾選不會移動檔案，試算大小也不代表實際可釋放空間。" Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </DockPanel>
                 </Border>

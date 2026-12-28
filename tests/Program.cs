@@ -61,7 +61,9 @@ File.SetAttributes(blocked,File.GetAttributes(blocked) | FileAttributes.System);
 var before = Snapshot();
 var defaults = Scanner.StandardRules();
 var localRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-var isolated = new Scanner(defaults.Select(rule=>rule with {Root=Path.Combine(local,Path.GetRelativePath(localRoot,rule.Root))}).ToArray());
+var isolated = new Scanner(defaults.Select(rule=>rule with {
+    Root=Path.Combine(local,Path.GetRelativePath(localRoot,rule.Root)),
+    LockPath=rule.LockPath==null ? null : Path.Combine(local,Path.GetRelativePath(localRoot,rule.LockPath)) }).ToArray());
 var actual = (await isolated.ScanAsync(local,default)).Preview!.Items;
 Check("F6 bin preserve original file identity for each scanned candidate",
     actual.Length==6 && actual.Select(c=>typeof(Candidate).GetProperty("Identity")?.GetValue(c))
@@ -71,6 +73,14 @@ Check("rules six new cache roots and near misses", actual.Select(c=>c.Path).Orde
 Check("rules system folder at scan entry", (await isolated.ScanAsync(blocked,default)).Preview is {Items.Length:0,Skipped:>0});
 Check("rules system ancestor inside rule", (await isolated.ScanAsync(nested,default)).Preview is {Items.Length:0,Skipped:>0});
 var sample = (await scanner.ScanAsync(cache,default)).Preview!;
+var overlap = (await new Scanner([rules[0],rules[0] with {Root=sub}],Path.Combine(basePath,"absent.exe"))
+    .ScanAsync(cache,default)).Preview!;
+Check("F7.1 overlapping roots count the same path once",overlap.Items.Length==2 && overlap.Items.Sum(i=>i.Size)==400);
+Check("F7.1 built-ins declare distinct stable identifiers",defaults.Select(rule=>rule.Id)
+    .Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct().Count()==11);
+await RuleChecks.Run(sample,cache,Check);
+await CatalogChecks.Run(Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","catalog",
+    Guid.NewGuid().ToString("N")))).FullName,Check);
 await ReviewChecks.Run(sample,cache,blocked,Check);
 ComparisonChecks.Run(sample,cache,Check);
 SimulationChecks.Run(Check);

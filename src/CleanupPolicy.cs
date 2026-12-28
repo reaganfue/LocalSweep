@@ -15,6 +15,7 @@ public sealed record CleanupPolicy(string Name, int Days, Impact MaxImpact)
         var file = entry.Row.File;
         PlanItem Block(string reason) => new(file,Impact.Blocked,reason);
         if (excluded) return Block("此路徑已排除。");
+        if (!file.CanSelect) return Block(file.Hold ?? file.AccessText+"，禁止納入清理。");
         if (entry.State is not (FileState.Pending or FileState.Matched))
             return Block(entry.Status + "。"+ (entry.State==FileState.Changed ? entry.Explanation :
                 entry.Observation?.Reason is {Length:>0} reason ? reason : entry.Explanation));
@@ -47,8 +48,10 @@ public sealed record PlanItem(Candidate File, Impact Impact, string Explanation)
         if (Impact==Impact.Blocked) return Explanation;
         if (Impact>policy.MaxImpact) return Impact==Impact.Preserve
             ? "此策略保留診斷資料。" : "保守策略只納入可重新產生的快取。";
-        if (File.Created>=cutoff || File.Modified>=cutoff)
-            return $"建立及最後修改時間須同時超過 {policy.Days} 天。";
+        if (!File.CanSelect) return File.Hold ?? File.AccessText;
+        int days=Math.Max(policy.Days,File.Rule.MinDays);
+        if (!Scanner.Old(File.Created,File.Modified,cutoff.AddDays(policy.Days),days))
+            return $"建立及最後修改時間須同時超過 {days} 天。";
         return null;
     }
 }

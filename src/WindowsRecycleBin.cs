@@ -36,9 +36,14 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             && !path.AsSpan(3).Contains(':') && Path.GetFullPath(path)==path
             && !path.Split('\\').Any(s=>s.EndsWith(' ') || s.EndsWith('.'))
             && new DriveInfo(path[..3]).DriveType==DriveType.Fixed
-            && Scanner.StandardRules().Any(rule=>ScanComparison.SameRule(file.Rule,rule) &&
-                Scanner.Within(path,rule.Root) && path.Length>rule.Root.Length &&
-                Scanner.AllowedExtension(new FileInfo(path),rule));
+            && file.CanSelect && MatchesCatalog(file,RuleRoots.Current);
+    }
+
+    internal static bool MatchesCatalog(Candidate file, RuleRoots roots)
+    {
+        var targets=RuleCatalog.ForScope(file.Path,roots,default,out int errors);
+        return errors==0 && Scanner.Match(new FileInfo(file.Path),targets) is { } rule &&
+            rule.Access is RuleAccess.Recycle or RuleAccess.Confirm && ScanComparison.SameRule(file.Rule,rule);
     }
 
     internal static bool CheckPath(WorkItem item,string parent,FileIdentity parentId)
@@ -48,8 +53,9 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             FileIdentity.Read(parent,directory:true)!=parentId) return false;
         if (item.Restore is { } receipt)
             return RestoreDestinationAvailable(file.Path,receipt,parentId) && RecycledFile(receipt.BinPath,file);
-        return FileIdentity.Read(file.Path,file)!=null &&
-            (File.GetAttributes(file.Path)&FileAttributes.ReadOnly)==0;
+        return file.CanSelect && (file.Rule.Access!=RuleAccess.Confirm || item.Confirmed) &&
+            Scanner.Old(file.Created,file.Modified,DateTime.UtcNow,file.Rule.MinDays) &&
+            FileIdentity.Read(file.Path,file)!=null && new UsageGuard().Check(file.Rule,file.Path)==null;
     }
 
     internal static bool RestoreDestinationAvailable(string path,RecycleReceipt receipt,FileIdentity parentId) =>
@@ -73,7 +79,7 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             if (!CheckPath(item,parent,parentId))
                 return new(Outcome.Skipped,restoring ?
                     "原位置已被占用、上層目錄改變，或無法確認回收項目。未覆寫檔案。" :
-                    "檔案已變更、唯讀或無法安全回收。");
+                    "檔案已變更、唯讀、程式正在使用或無法確認狀態。請關閉相關程式後重新掃描。");
             var sink=new RecycleSink(item,parent,parentId,stop);
             op=Operation();
             op.SetOperationFlags(Flags(restoring));

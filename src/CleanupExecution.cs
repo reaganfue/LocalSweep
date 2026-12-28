@@ -44,6 +44,9 @@ internal sealed class CleanupExecution
     internal bool Restoring => Items[0].Restore!=null;
     internal IReadOnlyList<WorkItem> Items { get; }
     internal int Sensitive { get; }
+    internal int ExtraCount => Restoring ? 0 : Items.Count(i=>i.File.Rule.Access==RuleAccess.Confirm);
+    private bool confirmed;
+    internal void ConfirmExtra() => confirmed=true;
     private readonly Exclusions excluded;
     private readonly Func<bool>? stillCurrent;
     private int started;
@@ -81,9 +84,10 @@ internal sealed class CleanupExecution
     internal Task<ExecutionReport> RunAsync(IRecycleBin bin,IProgress<int>? progress,CancellationToken token)
     {
         if (Interlocked.Exchange(ref started,1)!=0) throw new InvalidOperationException("這份確認清單已使用。");
-        if (stillCurrent?.Invoke()==false)
+        if (stillCurrent?.Invoke()==false || (ExtraCount>0 && !confirmed))
         {
-            var rows=Items.Select(i=>new ExecutionRow(i,new(Outcome.NotStarted,"清單已變更，請重新演練。"))).ToArray();
+            string reason=ExtraCount>0 && !confirmed ? "尚未確認著色器快取的重建影響。" : "清單已變更，請重新演練。";
+            var rows=Items.Select(i=>new ExecutionRow(i,new(Outcome.NotStarted,reason))).ToArray();
             return Task.FromResult(new ExecutionReport(Root,Policy,Restoring,rows,DateTime.UtcNow,null,null,false));
         }
         var completion=new TaskCompletionSource<ExecutionReport>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -159,6 +163,6 @@ internal sealed class CleanupExecution
             if (reason!=null) return Skip(reason);
         }
         if (token.IsCancellationRequested) return new(Outcome.NotStarted,"已取消。");
-        return bin.Apply(item,token);
+        return bin.Apply(item with { Confirmed=confirmed },token);
     }
 }

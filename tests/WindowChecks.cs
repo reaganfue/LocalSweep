@@ -92,6 +92,12 @@ internal static class WindowChecks
             {
                 try
                 {
+                    if (Environment.GetCommandLineArgs().Contains("--rules-only"))
+                    {
+                        await CategoryWindowChecks.Run(Require,Click,Save);
+                        ok=true;
+                        return;
+                    }
                     if (Environment.GetCommandLineArgs().Contains("--execution-only"))
                     {
                         await CleanupWindowChecks.Run(Require,Click,Save);
@@ -134,6 +140,7 @@ internal static class WindowChecks
                     await Wait();
                     Click(Find<Button>("NavPreview"));
                     var preview = Find<ListBox>("PreviewList");
+                    Require(window.FindName("CategoryTree") is TreeView {IsVisible:true},"F7.6 expandable preview categories");
                     Require(preview.IsVisible && preview.Items.Count==2, "two candidates");
                     preview.UpdateLayout();
                     var check=Visuals<CheckBox>(preview).First();
@@ -500,6 +507,7 @@ internal static class WindowChecks
                     precision.Close();
                     await SimulationWindowChecks.Run(Require,Click,Save);
                     await CleanupWindowChecks.Run(Require,Click,Save);
+                    await CategoryWindowChecks.Run(Require,Click,Save);
                     ok=true;
                 }
                 catch (Exception e) { Console.WriteLine("UI failure: " + e); }
