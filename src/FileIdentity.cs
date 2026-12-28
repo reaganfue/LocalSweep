@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace LocalSweep;
@@ -21,6 +22,67 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
 
     [DllImport("kernel32.dll", SetLastError=true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
+
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle,StringBuilder path,uint length,uint flags);
+
+    // Opening metadata must not follow a newly substituted link or recall remote content.
+    private const uint OpenReparsePoint=0x00200000,OpenNoRecall=0x00100000;
+
+    internal static IndexedFile? Inspect(string path)
+    {
+        const uint readAttributes=0x80;
+        using var handle=CreateFileW(@"\\?\"+path,readAttributes,FileShare.ReadWrite|FileShare.Delete,
+            IntPtr.Zero,FileMode.Open,OpenReparsePoint|OpenNoRecall,IntPtr.Zero);
+        return Describe(handle,path);
+    }
+
+    private static IndexedFile? Describe(SafeFileHandle handle,string path)
+    {
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle,out var info))
+            throw new IOException("無法取得檔案資訊。");
+        if ((info.Attributes & (FileInventory.Skip|FileAttributes.Directory))!=0 || info.Links!=1) return null;
+        var identity=new FileIdentity(info.Volume,((ulong)info.IndexHigh<<32)|info.IndexLow);
+        if (identity.Index==0) return null;
+        var expected=@"\\?\"+path;
+        var resolved=new StringBuilder(expected.Length+1);
+        if (GetFinalPathNameByHandleW(handle,resolved,(uint)resolved.Capacity,0)!=expected.Length ||
+            !expected.Equals(resolved.ToString(),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("檔案位置已變更或無法確認。");
+        return new(path,((long)info.SizeHigh<<32)|info.SizeLow,DateTime.FromFileTimeUtc(Time(info.Modified)))
+        {
+            Created=DateTime.FromFileTimeUtc(Time(info.Created)),Identity=identity,Attributes=info.Attributes
+        };
+    }
+
+    internal static FileStream OpenIndexed(IndexedFile file)
+    {
+        const uint read=0x80000000,sequentialScan=0x08000000;
+        if (!FileInventory.AllowedFolder(Path.GetDirectoryName(file.Path)!) || Inspect(file.Path)!=file)
+            throw new IOException("檔案自掃描後已變更。");
+        var handle=CreateFileW(@"\\?\"+file.Path,read,FileShare.Read,IntPtr.Zero,FileMode.Open,
+            OpenReparsePoint|OpenNoRecall|sequentialScan,IntPtr.Zero);
+        try
+        {
+            if (Describe(handle,file.Path)!=file) throw new IOException("無法確認讀取中的檔案。");
+            return new FileStream(handle,FileAccess.Read);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
+    internal static void VerifyIndexed(FileStream stream,IndexedFile file)
+    {
+        if (Describe(stream.SafeFileHandle,file.Path)!=file ||
+            !FileInventory.AllowedFolder(Path.GetDirectoryName(file.Path)!) || Inspect(file.Path)!=file)
+            throw new IOException("檔案在比對期間已變更。");
+    }
+
+    private static long Time(System.Runtime.InteropServices.ComTypes.FILETIME time) =>
+        ((long)time.dwHighDateTime<<32) | (uint)time.dwLowDateTime;
 
     internal static bool Available(string path)
     {
@@ -45,8 +107,5 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
             Time(info.Created)!=expected.Created.ToFileTimeUtc() ||
             Time(info.Modified)!=expected.Modified.ToFileTimeUtc())) return null;
         return id;
-
-        static long Time(System.Runtime.InteropServices.ComTypes.FILETIME time) =>
-            ((long)time.dwHighDateTime<<32) | (uint)time.dwLowDateTime;
     }
 }

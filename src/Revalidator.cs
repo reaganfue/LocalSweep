@@ -28,12 +28,15 @@ public static class Revalidator
                 return Skipped("路徑不在原掃描範圍或規則目錄內。");
 
             var file = new FileInfo(path);
-            if (!Scanner.AllowedExtension(file,rule) || file.DirectoryName == null)
+            if (file.DirectoryName == null)
                 return Skipped("副檔名或所在位置不符合規則。");
             if (new DriveInfo(path[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable))
                 return Unknown("目前無法確認這個本機磁碟。");
             if (!Scanner.AllowedAncestors(file.DirectoryName,rule))
                 return Skipped("上層路徑包含連結、系統或離線目錄。");
+            if (!Scanner.AllowedExtension(file,rule)) return Skipped("檔名或專案來源已不符合規則。");
+            if (rule.DeepRoots is { } locations && !DeepRules.Matches(snapshot,locations))
+                return Skipped("專案標記或下載位置已變更，請重新掃描。");
 
             // FileInfo caches a single metadata read. Do not use Exists: it also returns false on access errors.
             var attributes = file.Attributes;

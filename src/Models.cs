@@ -43,6 +43,7 @@ public record Rule(string Root, string Category, string Reason, string[]? Extens
     public bool TopOnly { get; init; }
     public string Owners { get; init; } = "";
     public string? LockPath { get; init; }
+    internal RuleRoots? DeepRoots { get; init; }
 }
 public record Candidate(string Path, long Size, DateTime Modified, Rule Rule)
 {
@@ -64,6 +65,7 @@ public record Preview(Candidate[] Items, int Skipped)
 {
     // An unreadable branch makes the preview incomplete. Intentionally skipped links do not.
     public int ReadErrors { get; init; }
+    public bool Deep { get; init; }
 }
 public record Batch(Report? Disk, Preview? Preview, string? DiskError, string? PreviewError);
 

@@ -19,6 +19,8 @@ public partial class DetailsWindow : Window
         AccessNote.Text = file.AccessText+"　·　"+(file.Hold ?? (rule.Access switch
         {
             RuleAccess.Recycle => "可加入清理複核。實際納入項目取決於策略和最後核對結果。",
+            RuleAccess.Confirm when rule.Group=="開發專案" => "清理前須另行確認。請關閉建置工具並確認可以重新產生。",
+            RuleAccess.Confirm when rule.Group=="安裝檔" => "清理前須另行確認。請保留仍需離線使用或準備續傳的檔案。",
             RuleAccess.Confirm => "清理前須另行確認。重新編譯著色器可能讓遊戲或應用程式短暫卡頓。",
             RuleAccess.AnalyzeOnly => "只統計占用空間，所有清理策略都會保留此檔案。",
             _ => "不開放勾選或清理。"
@@ -26,6 +28,14 @@ public partial class DetailsWindow : Window
         RuleNote.Text = (rule.TopOnly ? "限下方目錄的第一層。" : "位於下方目錄或其子目錄。")+
             (rule.Prefix==null ? "" : $"檔名以 {rule.Prefix} 開頭。")+
             (rule.Extensions==null ? "" : $"符合 {string.Join("、",rule.Extensions)} 副檔名條件。");
+        RuleNote.Text+=rule.Id switch
+        {
+            "deep.installers"=>"限安裝套件、有安裝命名的執行檔，或這些檔案未完成的下載。",
+            "deep.python"=>"同一專案仍有對應的 Python 原始檔。",
+            "deep.dotnet"=>"上層含 .NET 專案檔，僅辨識還原產物。",
+            "deep.next" or "deep.node"=>"專案含 package.json，僅辨識指定工具的建置快取。",
+            _=>""
+        };
         OwnerNote.Text = rule.Owners.Length==0 ? "" :
             $"相關程序須關閉後再重新掃描。檢查的程序包含 {rule.Owners.Replace("|","、")}。";
         OwnerNote.Visibility = rule.Owners.Length==0 ? Visibility.Collapsed : Visibility.Visible;

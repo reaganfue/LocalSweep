@@ -41,7 +41,7 @@ public partial class MainWindow
         {
             BeginStep("正在重新掃描相同範圍");
             await Dispatcher.Yield(DispatcherPriority.Background);
-            var batch=await scanner.ScanAsync(previous.Root,token);
+            var batch=await scanner.ScanAsync(previous.Root,token,previous.Source.Deep);
             token.ThrowIfCancellationRequested();
             if (!IsCurrent()) return;
             if (batch.Preview is not { } next)
@@ -81,6 +81,7 @@ public partial class MainWindow
             }
 
             result=batch;
+            DeepMode.IsChecked=previous.Source.Deep;
             applied=true;
             ResetReview();
             PreviewList.ItemsSource=null;

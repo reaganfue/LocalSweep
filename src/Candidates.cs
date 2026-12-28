@@ -74,6 +74,7 @@ public sealed partial class Scanner
             rule.Prefix!=null && !file.Name.StartsWith(rule.Prefix,StringComparison.OrdinalIgnoreCase) ||
             rule.Extensions!=null && !rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase))
             return false;
+        if (rule.DeepRoots!=null) return DeepRules.NameMatches(file,rule);
         if (rule.Id is "user.temp" or "windows.temp" && file.Name.StartsWith("MSI",StringComparison.OrdinalIgnoreCase)
             && file.Extension.Equals(".log",StringComparison.OrdinalIgnoreCase)) return false;
         if (rule.Group is "瀏覽器" or "應用程式")
@@ -126,6 +127,8 @@ public sealed partial class Scanner
         int skipped = errors, readErrors = errors;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         var usage=new UsageGuard();
+        // Deep roots exclude the built-in application and system trees. Their file patterns are disjoint.
+        var standard=targets.Where(r=>r.DeepRoots==null).ToArray();
         bool fixedDrive=new DriveInfo(scope[..3]).DriveType==DriveType.Fixed;
         foreach (var rule in targets)
         {
@@ -133,7 +136,8 @@ public sealed partial class Scanner
             string? start = Within(scope,rule.Root) ? scope : Within(rule.Root,scope) ? rule.Root : null;
             if (start == null) continue;
             if (rule.TopOnly && !start.Equals(rule.Root,StringComparison.OrdinalIgnoreCase)) continue;
-            var overlaps=targets.Where(r=>Within(rule.Root,r.Root) || Within(r.Root,rule.Root)).ToArray();
+            Rule[] overlaps=rule.DeepRoots!=null ? [rule] :
+                standard.Where(r=>Within(rule.Root,r.Root) || Within(r.Root,rule.Root)).ToArray();
             try
             {
                 if (!AllowedAncestors(start,rule)) { skipped++; continue; }

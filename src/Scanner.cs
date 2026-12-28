@@ -30,7 +30,9 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
         return full;
     }
 
-    public async Task<Batch> ScanAsync(string path, CancellationToken token)
+    public Task<Batch> ScanAsync(string path,CancellationToken token) => ScanAsync(path,token,false);
+
+    internal async Task<Batch> ScanAsync(string path, CancellationToken token,bool deep)
     {
         token.ThrowIfCancellationRequested();
         var root = await Task.Run(() => LocalDirectory(path),token).ConfigureAwait(false);
@@ -38,8 +40,10 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
         var preview = Capture(() => Task.Run(() =>
         {
             int errors=0;
-            var targets=rules ?? RuleCatalog.ForScope(root,Locations ?? RuleRoots.Current,token,out errors);
-            return FindCandidates(root,targets,token,errors);
+            var locations=Locations ?? RuleRoots.Current;
+            var targets=rules ?? RuleCatalog.ForScope(root,locations,token,out errors);
+            if (deep) targets=[..targets,..DeepRules.Discover(root,locations,token,ref errors)];
+            return FindCandidates(root,targets,token,errors) with {Deep=deep};
         },token),
             "無法取得清理預覽，請檢查目錄權限。");
         await Task.WhenAll(disk,preview).ConfigureAwait(false);

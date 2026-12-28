@@ -86,6 +86,11 @@ public static class TestDrive {
     } else {
         $value.SetValue($sample)
     }
+    $deepMode = (Wait-Widget 'DeepMode').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if ($deepMode.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'Unexpected deep scan' }
+    $deepMode.Toggle()
+    if ($deepMode.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { throw 'Cannot opt in' }
+    Write-Output 'PASS packaged deep scan is opt-in'
     Invoke-Widget 'StartScan'
     $size = Wait-Widget 'TotalSize' '400 B'
     $count = Wait-Widget 'FileCount' '2'
@@ -107,6 +112,28 @@ public static class TestDrive {
     $null = Wait-Widget 'StartHere'
     $null = Wait-Widget 'OpenBin'
     Write-Output 'PASS empty history and disabled cleanup in the packaged app'
+    if (!$Drive) {
+        Invoke-Widget 'NavFiles'
+        $rootPath=(Wait-Widget 'FileRoot').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if ($rootPath.Current.Value -ne $sample) { throw 'File analysis did not inherit the fixture path' }
+        Invoke-Widget 'ScanFiles'
+        $deadline = [datetime]::UtcNow.AddSeconds(20)
+        do {
+            Start-Sleep -Milliseconds 100
+            if ([datetime]::UtcNow -gt $deadline) { throw 'Missing file analysis result' }
+        } until ((Wait-Widget 'FileStatus').Current.Name -like '*400 B*')
+        Invoke-Widget 'MapTab'
+        $null = Wait-Widget 'MapTotal' '400 B'
+        Write-Output 'PASS packaged file scan and treemap agree on 400 B'
+        Invoke-Widget 'NavApps'
+        $deadline = [datetime]::UtcNow.AddSeconds(20)
+        do {
+            Start-Sleep -Milliseconds 100
+            if ([datetime]::UtcNow -gt $deadline) { throw 'Application inventory did not finish' }
+        } until ((Wait-Widget 'Search').Current.IsEnabled)
+        if ((Wait-Widget 'Proceed').Current.IsEnabled) { throw 'Uninstall enabled with no selection' }
+        Write-Output 'PASS installed app search ready, uninstall disabled without selection'
+    }
     if (Compare-Object $before @(Get-SampleManifest)) {throw 'Changed fixture'}
     Write-Output 'PASS original names, creation/write times and hashes unchanged'
 } finally {

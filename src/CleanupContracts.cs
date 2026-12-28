@@ -5,6 +5,7 @@ internal sealed class RecycleReceipt(byte[] itemId, string binPath, FileIdentity
     internal byte[] ItemId { get; } = itemId;
     internal string BinPath { get; } = binPath;
     internal FileIdentity Parent { get; } = parent;
+    internal Candidate? Original { get; init; }
     internal bool Consumed { get; set; }
 }
 

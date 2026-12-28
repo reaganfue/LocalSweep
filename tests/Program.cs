@@ -79,6 +79,9 @@ Check("F7.1 overlapping roots count the same path once",overlap.Items.Length==2 
 Check("F7.1 built-ins declare distinct stable identifiers",defaults.Select(rule=>rule.Id)
     .Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct().Count()==11);
 await RuleChecks.Run(sample,cache,Check);
+await DeepChecks.Run(Check);
+await AppsChecks.Run(Check);
+await InventoryChecks.Run(Check);
 await CatalogChecks.Run(Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","catalog",
     Guid.NewGuid().ToString("N")))).FullName,Check);
 await ReviewChecks.Run(sample,cache,blocked,Check);

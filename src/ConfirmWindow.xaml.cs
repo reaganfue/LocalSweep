@@ -23,8 +23,16 @@ public partial class ConfirmWindow : Window
         if (request.ExtraCount>0)
         {
             ExtraConsent.Visibility=Visibility.Visible;
-            ExtraText.Text=$"同意回收 {request.ExtraCount:N0} 個顯示卡快取。下次使用時可能因重新編譯而短暫卡頓。";
-            Accept.ToolTip="請分別確認顯示卡快取的影響與本批檔案。";
+            var extra=request.Items.Where(i=>i.File.Rule.Access==RuleAccess.Confirm)
+                .GroupBy(i=>i.File.Rule.Group).Select(group=>group.Key switch
+                {
+                    "開發專案" => $"專案快取 {group.Count():N0} 個，之後可能要連線重建",
+                    "安裝檔" => $"安裝或下載檔 {group.Count():N0} 個，可能失去離線安裝或續傳能力",
+                    _ => $"顯示卡快取 {group.Count():N0} 個，重新編譯可能造成短暫卡頓"
+                });
+            ExtraText.Text="我了解並同意回收以下項目。"+string.Join("。",extra)+"。";
+            ExtraText.MaxWidth=470;
+            Accept.ToolTip="請分別確認額外影響與本批檔案。";
         }
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);

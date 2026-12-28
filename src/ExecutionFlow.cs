@@ -74,6 +74,7 @@ public partial class MainWindow
             await Dispatcher.Yield(DispatcherPriority.Background);
             // Check the live plan on the dispatcher before handing off the immutable batch.
             Target.Text=order.Root;
+            DeepMode.IsChecked=order.DeepScan;
             Target.CaretIndex=Target.Text.Length;
             var pending=order.RunAsync(bin,progress,linked.Token);
             ResetResults();
@@ -89,7 +90,7 @@ public partial class MainWindow
                 UpdateTime();
                 try
                 {
-                    var refreshed=await scanner.ScanAsync(order.Root,linked.Token);
+                    var refreshed=await scanner.ScanAsync(order.Root,linked.Token,order.DeepScan);
                     linked.Token.ThrowIfCancellationRequested();
                     chosenRoot=order.Root;
                     result=refreshed;
