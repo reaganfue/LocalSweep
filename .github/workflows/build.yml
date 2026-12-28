@@ -20,9 +20,14 @@ jobs:
         run: |
           # Personal-file previews require a fixture inside the runner's profile.
           $source = Join-Path ([Environment]::GetFolderPath('UserProfile')) "LocalSweep-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          git worktree add --detach $source HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the profile worktree' }
+          # Project scans require an independent .git/index, not a linked worktree.
+          git init --quiet $source
+          if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the build repository' }
           Set-Location -LiteralPath $source
+          git fetch --quiet --no-tags --depth=1 $env:GITHUB_WORKSPACE HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the checkout revision' }
+          git checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check out the build revision' }
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected build revision' }
           ./tests/ReleaseChecks.ps1
           ./tests/LabChecks.ps1
