@@ -48,12 +48,12 @@ public sealed class CandidateRow(Candidate file, Action<Candidate,bool> update, 
         get;
         set
         {
-            if (value == field) return;
+            if (value == field || (value && !File.CanSelect)) return;
             field = value;
             update(File,value);
             PropertyChanged?.Invoke(this,new(nameof(Chosen)));
         }
-    } = chosen;
+    } = chosen && file.CanSelect;
 }
 
 public sealed partial class ReviewModel

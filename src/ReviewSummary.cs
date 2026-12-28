@@ -37,7 +37,8 @@ public sealed record ReviewEntry(CandidateRow Row, FileState State)
         FileState.Matched => "大小、建立與修改時間和掃描紀錄相符，仍符合規則。未比對檔案內容。",
         FileState.Changed => "檔案身分、大小、時間或類型已變更，請重新掃描。",
         FileState.Missing => "核對時找不到原檔案或所在資料夾。",
-        FileState.Skipped => "不符合原範圍或規則，或遇到連結、系統或離線項目。",
+        FileState.Skipped => Observation?.Reason is {Length:>0} reason ? reason :
+            "不符合原範圍或規則，或遇到連結、系統或離線項目。",
         FileState.Unknown => "無法取得檔案屬性，請確認磁碟與讀取權限後重試。",
         _ => "按「重新核對」檢查所有已勾選檔案。"
     };

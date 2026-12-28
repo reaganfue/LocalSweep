@@ -26,6 +26,7 @@ public sealed class DryRunService
         var timer=Stopwatch.StartNew();
         for (int pass=0;pass<2;pass++)
         {
+            var usage=new UsageGuard();
             for (int i=0;i<entries.Length;i++)
             {
                 token.ThrowIfCancellationRequested();
@@ -36,7 +37,7 @@ public sealed class DryRunService
                     var file=row.Row.File;
                     var finding=excluded.Matches(file.Path)
                         ? new Finding(file,FileState.Skipped,null,false,"此路徑已排除。")
-                        : Revalidator.Observe(file,root,now);
+                        : Revalidator.Observe(file,root,now,usage);
                     entries[i]=row with {State=finding.State,Observation=finding};
                 }
                 if (timer.ElapsedMilliseconds>=100 || i+1==entries.Length)

@@ -6,9 +6,10 @@ public sealed partial class Scanner
 {
     internal const FileAttributes Skip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System;
 
-    public static bool Old(DateTime created, DateTime modified, DateTime now)
+    public static bool Old(DateTime created, DateTime modified, DateTime now, int days=7)
     {
-        DateTime end = now.AddDays(-7);
+        if (days<7 || days>now.Ticks/TimeSpan.TicksPerDay) return false;
+        DateTime end = now.AddDays(-days);
         return created > DateTime.FromFileTimeUtc(0) && modified > DateTime.FromFileTimeUtc(0)
             && created < end && modified < end;
     }
@@ -24,23 +25,86 @@ public sealed partial class Scanner
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(local)) throw new IOException();
+        return Legacy(local);
+    }
+
+    internal static Rule[] Legacy(string local)
+    {
         return [
-            new(Path.Combine(local,"Temp"),"使用者暫存","暫存或記錄檔，仍可能由應用程式使用。",[".tmp",".temp",".log"]) { Impact=Impact.Confirm },
-            new(Path.Combine(local,"CrashDumps"),"錯誤傾印","應用程式當機時產生，可能仍有診斷用途。",[".dmp"]) { Impact=Impact.Preserve },
-            new(Path.Combine(local,"D3DSCache"),"DirectX 快取","著色器快取，之後可能需要重新編譯。") { Impact=Impact.Rebuildable },
-            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Cache\Cache_Data"),"Chrome 快取","預設設定檔的網頁快取，之後可能需要重新下載。") { Impact=Impact.Rebuildable },
-            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),"Edge 快取","預設設定檔的網頁快取，之後可能需要重新下載。") { Impact=Impact.Rebuildable },
-            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Code Cache\js"),"Chrome 程式碼快取","Chrome 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。") { Impact=Impact.Rebuildable },
-            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Code Cache\js"),"Edge 程式碼快取","Edge 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。") { Impact=Impact.Rebuildable },
-            new(Path.Combine(local,@"npm-cache\_logs"),"npm 日誌","npm 操作記錄，排查套件安裝錯誤時可能需要保留。",[".log"]) { Impact=Impact.Preserve },
-            new(Path.Combine(local,@"pip\Cache\http-v2"),"pip 下載快取","pip 的 HTTP 回應快取，離線安裝時可能需要保留。") { Impact=Impact.Confirm },
-            new(Path.Combine(local,@"pip\Cache\wheels"),"pip 套件快取","已建置的 Python 套件，下次安裝時可能需要重新建置。",[".whl"]) { Impact=Impact.Confirm },
-            new(Path.Combine(local,@"NuGet\v3-cache"),"NuGet 快取","NuGet 的套件來源快取，下次還原套件時可能需要連線。",[".dat"]) { Impact=Impact.Confirm }
+            new(Path.Combine(local,"Temp"),"使用者暫存","暫存或記錄檔，仍可能由應用程式使用。",[".tmp",".temp",".log"])
+                { Id="user.temp", Group="使用者", Impact=Impact.Confirm },
+            new(Path.Combine(local,"CrashDumps"),"錯誤傾印","應用程式當機時產生，可能仍有診斷用途。",[".dmp"])
+                { Id="user.dumps", Group="使用者", Impact=Impact.Preserve },
+            new(Path.Combine(local,"D3DSCache"),"DirectX 快取","著色器快取，之後可能需要重新編譯。")
+                { Id="gpu.directx", Group="顯示卡", Access=RuleAccess.Confirm, Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Cache\Cache_Data"),"Chrome 快取","預設設定檔的網頁快取，之後可能需要重新下載。")
+                { Id="chrome.cache", Group="瀏覽器", Owners="chrome", LockPath=Path.Combine(local,@"Google\Chrome\User Data\lockfile"),
+                  Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),"Edge 快取","預設設定檔的網頁快取，之後可能需要重新下載。")
+                { Id="edge.cache", Group="瀏覽器", Owners="msedge", LockPath=Path.Combine(local,@"Microsoft\Edge\User Data\lockfile"),
+                  Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Google\Chrome\User Data\Default\Code Cache\js"),"Chrome 程式碼快取","Chrome 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。")
+                { Id="chrome.js", Group="瀏覽器", Owners="chrome", LockPath=Path.Combine(local,@"Google\Chrome\User Data\lockfile"),
+                  Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"Microsoft\Edge\User Data\Default\Code Cache\js"),"Edge 程式碼快取","Edge 預設設定檔的 JavaScript 快取，下次瀏覽時可能需要重新編譯。")
+                { Id="edge.js", Group="瀏覽器", Owners="msedge", LockPath=Path.Combine(local,@"Microsoft\Edge\User Data\lockfile"),
+                  Impact=Impact.Rebuildable },
+            new(Path.Combine(local,@"npm-cache\_logs"),"npm 日誌","npm 操作記錄，排查套件安裝錯誤時可能需要保留。",[".log"])
+                { Id="npm.logs", Group="開發工具", Owners="node", Impact=Impact.Preserve },
+            new(Path.Combine(local,@"pip\Cache\http-v2"),"pip 下載快取","pip 的 HTTP 回應快取，離線安裝時可能需要保留。")
+                { Id="pip.http-v2", Group="開發工具", Owners="python|pythonw|pip", Impact=Impact.Confirm },
+            new(Path.Combine(local,@"pip\Cache\wheels"),"pip 套件快取","已建置的 Python 套件，下次安裝時可能需要重新建置。",[".whl"])
+                { Id="pip.wheels", Group="開發工具", Owners="python|pythonw|pip", Impact=Impact.Confirm },
+            new(Path.Combine(local,@"NuGet\v3-cache"),"NuGet 快取","NuGet 的套件來源快取，下次還原套件時可能需要連線。",[".dat"])
+                { Id="nuget.v3", Group="開發工具", Owners="dotnet|nuget|devenv", Impact=Impact.Confirm }
         ];
     }
 
-    internal static bool AllowedExtension(FileInfo file, Rule rule) =>
-        rule.Extensions == null || rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> ProtectedNames=new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Login Data", "Login Data For Account", "Cookies", "History", "Bookmarks", "Bookmarks.bak",
+        "Web Data", "Local State", "Preferences", "Secure Preferences", "Extensions", "Local Storage",
+        "IndexedDB", "Service Worker", "Session Storage", "Sessions", "workspaceStorage", "globalStorage",
+        "logins.json", "key4.db", "places.sqlite", "cookies.sqlite", "prefs.js", "formhistory.sqlite"
+    };
+
+    internal static bool AllowedExtension(FileInfo file, Rule rule)
+    {
+        if (rule.TopOnly && !string.Equals(file.DirectoryName,rule.Root,StringComparison.OrdinalIgnoreCase) ||
+            rule.Prefix!=null && !file.Name.StartsWith(rule.Prefix,StringComparison.OrdinalIgnoreCase) ||
+            rule.Extensions!=null && !rule.Extensions.Contains(file.Extension,StringComparer.OrdinalIgnoreCase))
+            return false;
+        if (rule.Id is "user.temp" or "windows.temp" && file.Name.StartsWith("MSI",StringComparison.OrdinalIgnoreCase)
+            && file.Extension.Equals(".log",StringComparison.OrdinalIgnoreCase)) return false;
+        if (rule.Group is "瀏覽器" or "應用程式")
+        {
+            var relative=Path.GetRelativePath(rule.Root,file.FullName);
+            foreach (var part in relative.Split('\\'))
+                if (ProtectedNames.Contains(part) || ProtectedNames.Contains(part.Split('-')[0])) return false;
+        }
+        return true;
+    }
+
+    // A single label and traversal own the path, but access, retention and impact are
+    // independent constraints. A GPU cache inside Temp must keep both sets of safeguards.
+    internal static Rule? Match(FileInfo file,IEnumerable<Rule> targets,Rule? traversal=null)
+    {
+        var matches=targets.Where(r=>Within(file.FullName,r.Root) && file.FullName.Length>r.Root.Length &&
+            AllowedExtension(file,r)).ToArray();
+        if (matches.Length==0) return null;
+        var owner=matches.OrderByDescending(r=>r.Access).ThenByDescending(r=>r.MinDays)
+            .ThenByDescending(r=>r.Root.Length).ThenBy(r=>r.Id,StringComparer.Ordinal).First();
+        if (traversal!=null && !ReferenceEquals(traversal,owner)) return null;
+        if (matches.Length==1) return owner;
+        var impact=matches.Any(r=>r.Impact==Impact.Blocked) ? Impact.Blocked : matches.Max(r=>r.Impact);
+        var days=matches.Max(r=>r.MinDays);
+        if (owner.Impact==impact && owner.MinDays==days) return owner;
+        return owner with
+        {
+            Impact=impact, MinDays=days,
+            Reason=owner.Reason+" 同時符合其他規則，採用較嚴格的保留條件。"
+        };
+    }
 
     internal static bool AllowedAncestors(string directory, Rule rule)
     {
@@ -55,16 +119,21 @@ public sealed partial class Scanner
         return true;
     }
 
-    private static Preview FindCandidates(string scope, Rule[] targets, CancellationToken token)
+    private Preview FindCandidates(string scope, Rule[] targets, CancellationToken token,int errors=0)
     {
         DateTime now = DateTime.UtcNow;
         var items = new List<Candidate>();
-        int skipped = 0, readErrors = 0;
+        int skipped = errors, readErrors = errors;
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        var usage=new UsageGuard();
+        bool fixedDrive=new DriveInfo(scope[..3]).DriveType==DriveType.Fixed;
         foreach (var rule in targets)
         {
             token.ThrowIfCancellationRequested();
             string? start = Within(scope,rule.Root) ? scope : Within(rule.Root,scope) ? rule.Root : null;
             if (start == null) continue;
+            if (rule.TopOnly && !start.Equals(rule.Root,StringComparison.OrdinalIgnoreCase)) continue;
+            var overlaps=targets.Where(r=>Within(rule.Root,r.Root) || Within(r.Root,rule.Root)).ToArray();
             try
             {
                 if (!AllowedAncestors(start,rule)) { skipped++; continue; }
@@ -80,19 +149,26 @@ public sealed partial class Scanner
                 try
                 {
                     if ((File.GetAttributes(dir.FullName) & Skip) != 0) { skipped++; continue; }
-                    foreach (var entry in dir.EnumerateFileSystemInfos())
+                    foreach (var entry in ReadDirectory(dir))
                     {
                         token.ThrowIfCancellationRequested();
                         if ((entry.Attributes & Skip) != 0)
                         { skipped++; continue; }
-                        if (entry is DirectoryInfo child) { todo.Push(child); continue; }
-                        if (entry is FileInfo file && Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now)
-                            && AllowedExtension(file,rule))
-                            items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,rule)
-                            {
-                                Created = file.CreationTimeUtc,
-                                Identity = FileIdentity.Read(file.FullName)
-                            });
+                        if (entry is DirectoryInfo child) { if (!rule.TopOnly) todo.Push(child); continue; }
+                        if (entry is not FileInfo file || !Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now)) continue;
+                        var match=overlaps.Length==1 ? (AllowedExtension(file,rule) ? rule : null) : Match(file,overlaps,rule);
+                        if (match==null || match.Access==RuleAccess.Protected ||
+                            !Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now,match.MinDays) || !seen.Add(file.FullName)) continue;
+                        var identity=FileIdentity.Read(file.FullName);
+                        string? hold=match.Access==RuleAccess.AnalyzeOnly ? null :
+                            !fixedDrive ? "僅可回收本機固定磁碟上的檔案。" :
+                            identity==null ? "無法確認檔案身分或存在硬連結。" :
+                            (file.Attributes & FileAttributes.ReadOnly)!=0 ? "這是唯讀檔案。" :
+                            usage.Check(match,file.FullName);
+                        items.Add(new(file.FullName,file.Length,file.LastWriteTimeUtc,match)
+                        {
+                            Created=file.CreationTimeUtc, Identity=identity, Hold=hold
+                        });
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped++; readErrors++; }

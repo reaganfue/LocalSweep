@@ -22,6 +22,14 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
     [DllImport("kernel32.dll", SetLastError=true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
 
+    internal static bool Available(string path)
+    {
+        const uint read=0x80000000, openReparsePoint=0x00200000;
+        using var handle=CreateFileW(path,read,FileShare.None,IntPtr.Zero,FileMode.Open,openReparsePoint,IntPtr.Zero);
+        return !handle.IsInvalid && GetFileInformationByHandle(handle,out var info) &&
+            (info.Attributes & (Scanner.Skip|FileAttributes.Directory|FileAttributes.ReadOnly))==0;
+    }
+
     internal static FileIdentity? Read(string path, Candidate? expected=null, bool directory=false)
     {
         const uint readAttributes=0x80, openReparsePoint=0x00200000, backupSemantics=0x02000000;

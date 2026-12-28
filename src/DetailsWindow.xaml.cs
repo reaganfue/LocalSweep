@@ -13,6 +13,23 @@ public partial class DetailsWindow : Window
         this.row = row;
         InitializeComponent();
         DataContext = row;
+        Height = Math.Min(Height,SystemParameters.WorkArea.Height);
+        var file = row.File;
+        var rule = file.Rule;
+        AccessNote.Text = file.AccessText+"　·　"+(file.Hold ?? (rule.Access switch
+        {
+            RuleAccess.Recycle => "可加入清理複核。實際納入項目取決於策略和最後核對結果。",
+            RuleAccess.Confirm => "清理前須另行確認。重新編譯著色器可能讓遊戲或應用程式短暫卡頓。",
+            RuleAccess.AnalyzeOnly => "只統計占用空間，所有清理策略都會保留此檔案。",
+            _ => "不開放勾選或清理。"
+        }));
+        RuleNote.Text = (rule.TopOnly ? "限下方目錄的第一層。" : "位於下方目錄或其子目錄。")+
+            (rule.Prefix==null ? "" : $"檔名以 {rule.Prefix} 開頭。")+
+            (rule.Extensions==null ? "" : $"符合 {string.Join("、",rule.Extensions)} 副檔名條件。");
+        OwnerNote.Text = rule.Owners.Length==0 ? "" :
+            $"相關程序須關閉後再重新掃描。檢查的程序包含 {rule.Owners.Replace("|","、")}。";
+        OwnerNote.Visibility = rule.Owners.Length==0 ? Visibility.Collapsed : Visibility.Visible;
+        RuleKey.Text = rule.Group + (rule.Id.Length>0 ? $"  ·  {rule.Id}" : "");
         if (entry != null)
         {
             VerificationNote.Visibility = Visibility.Visible;

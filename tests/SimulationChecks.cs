@@ -11,7 +11,7 @@ internal static class SimulationChecks
     internal static async Task VerifyAsync(Action<string,bool> check)
     {
         var folder=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","probe",Guid.NewGuid().ToString("N")))).FullName;
-        var rule=Scanner.StandardRules().Single(r=>r.Category=="Chrome 快取") with {Root=folder};
+        var rule=Scanner.StandardRules().Single(r=>r.Category=="Chrome 快取") with {Root=folder,Owners="",LockPath=null};
         var file=Path.Combine(folder,"entry");
         File.WriteAllBytes(file,new byte[15]);
         var then=DateTime.UtcNow.AddDays(-95);

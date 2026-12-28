@@ -8,7 +8,7 @@ public sealed record Difference(Candidate? Before, Candidate? After, ChangeKind 
                                 Finding? Observation = null)
 {
     public Candidate File => After ?? Before!;
-    public bool CanKeep => Chosen && Kind==ChangeKind.Matched;
+    public bool CanKeep => Chosen && Kind==ChangeKind.Matched && After?.CanSelect==true;
     public string Name => Path.GetFileName(File.Path);
     public string Label => Kind switch
     {
@@ -26,6 +26,7 @@ public sealed record Difference(Candidate? Before, Candidate? After, ChangeKind 
         ChangeKind.Unknown => "本次未能確認此項目，不能推定檔案已消失。",
         ChangeKind.Added => "上次清單沒有此候選，不會自動勾選。",
         ChangeKind.Changed when !ScanComparison.SameRule(Before!.Rule,After!.Rule) => "候選規則已變更，不會保留勾選。",
+        ChangeKind.Changed when Before!.Hold!=After!.Hold => After.Hold ?? "使用狀態已變更，請重新勾選。",
         ChangeKind.Changed => "檔案屬性已變更，仍符合本次規則。",
         ChangeKind.Matched => Chosen ? "原已勾選，確認後會再次核對屬性。" : "上次未勾選，將保持未勾選。",
         _ => Observation?.Reason ?? ""
@@ -102,6 +103,8 @@ public sealed class ScanComparison
     }
 
     internal static bool SameRule(Rule a, Rule b) =>
+        a.Id==b.Id && a.Group==b.Group && a.Access==b.Access && a.MinDays==b.MinDays &&
+        a.Owners==b.Owners && a.LockPath==b.LockPath && a.Prefix==b.Prefix && a.TopOnly==b.TopOnly &&
         a.Root==b.Root && a.Category==b.Category && a.Reason==b.Reason && a.Impact==b.Impact &&
         (a.Extensions==null ? b.Extensions==null :
             b.Extensions!=null && a.Extensions.SequenceEqual(b.Extensions,StringComparer.OrdinalIgnoreCase));
@@ -120,17 +123,18 @@ public sealed class ScanComparison
                 changes.Add(new(null,file,ChangeKind.Added,false));
             else
             {
-                bool same=SameRule(old.Rule,file.Rule) && Revalidator.SameAttributes(old,file);
+                bool same=old.Hold==file.Hold && SameRule(old.Rule,file.Rule) && Revalidator.SameAttributes(old,file);
                 changes.Add(new(old,file,same ? ChangeKind.Matched : ChangeKind.Changed,chosen.Contains(file.Path)));
             }
         }
 
         // Absence in the new candidate list is not evidence that a file was removed.
         var now=DateTime.UtcNow;
+        var usage=new UsageGuard();
         foreach (var old in remaining.Values)
         {
             token.ThrowIfCancellationRequested();
-            var check=Revalidator.Observe(old,previous.Root,now);
+            var check=Revalidator.Observe(old,previous.Root,now,usage);
             var kind=check.State switch
             {
                 FileState.Missing => ChangeKind.Missing,
@@ -153,12 +157,13 @@ public sealed class ScanComparison
         if (keep)
         {
             var now=DateTime.UtcNow;
+            var usage=new UsageGuard();
             foreach (var change in Changes)
             {
                 token.ThrowIfCancellationRequested();
                 if (!change.CanKeep) continue;
                 var file=change.After!;
-                var state=Revalidator.Inspect(file,Previous.Root,now);
+                var state=Revalidator.Observe(file,Previous.Root,now,usage).State;
                 if (state==FileState.Unknown) return null;
                 if (state==FileState.Matched) selected.Set(file,true);
             }

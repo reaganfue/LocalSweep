@@ -31,14 +31,34 @@ public record Usage(string Path, long Size, bool IsDir, string Status, long Tota
     public string Icon => IsDir ? "\uE8B7" : "\uE8A5";
 }
 public record Report(string Root, long Size, long Count, string Status, Usage[] Items, Usage[] Large);
+public enum RuleAccess { Recycle, Confirm, AnalyzeOnly, Protected }
 public record Rule(string Root, string Category, string Reason, string[]? Extensions = null)
 {
     public Impact Impact { get; init; } = Impact.Blocked;
+    public string Id { get; init; } = "";
+    public string Group { get; init; } = "使用者";
+    public RuleAccess Access { get; init; } = RuleAccess.Recycle;
+    public int MinDays { get; init; } = 7;
+    public string? Prefix { get; init; }
+    public bool TopOnly { get; init; }
+    public string Owners { get; init; } = "";
+    public string? LockPath { get; init; }
 }
 public record Candidate(string Path, long Size, DateTime Modified, Rule Rule)
 {
     public DateTime Created { get; init; }
     public FileIdentity? Identity { get; init; }
+    public string? Hold { get; init; }
+    public bool CanSelect => Hold==null && Rule.Access is RuleAccess.Recycle or RuleAccess.Confirm;
+    public string AccessText => Rule.Access switch
+    {
+        RuleAccess.AnalyzeOnly => "僅分析",
+        RuleAccess.Protected => "受保護",
+        _ when Hold!=null => "暫停",
+        RuleAccess.Confirm => "額外確認",
+        RuleAccess.Recycle => "可勾選",
+        _ => "無法確認"
+    };
 }
 public record Preview(Candidate[] Items, int Skipped)
 {
@@ -55,7 +75,7 @@ public sealed class Selection
     public bool Contains(Candidate file) => chosen.ContainsKey(file.Path);
     public void Set(Candidate file, bool selected)
     {
-        if (selected && chosen.TryAdd(file.Path, file.Size)) Bytes += file.Size;
+        if (selected && file.CanSelect && chosen.TryAdd(file.Path, file.Size)) Bytes += file.Size;
         if (!selected && chosen.Remove(file.Path, out var size)) Bytes -= size;
     }
 }

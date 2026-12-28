@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         {
             SelectedCount.Text = review.SelectedCount;
             SelectedSize.Text = review.SelectedSize;
+            UpdateCategoryChecks();
             Simulation.Reset();
         };
         timer.Tick += (_,_) => UpdateTime();
@@ -124,7 +125,7 @@ public partial class MainWindow : Window
         ResetReview();
         UsageList.ItemsSource = null;
         PreviewList.ItemsSource = null;
-        Categories.ItemsSource = null;
+        RefreshCategories();
     }
 
     private void Navigate(object sender,RoutedEventArgs e) =>
@@ -152,7 +153,7 @@ public partial class MainWindow : Window
             Page.Review => "核對全部勾選項目的檔案屬性。容量依掃描時的大小試算，不會刪除檔案。",
             Page.Simulation => "先執行唯讀演練，再檢查清單。確認後才會將檔案移至資源回收筒。",
             Page.History => "本次開啟期間的回收與復原報告。關閉後可從 Windows 資源回收筒復原。",
-            _ => "限指定範圍內的已知暫存與快取，建立及最後修改都須超過 7 天。"
+            _ => "點選分類名稱篩選檔案。勾選只影響可選項目，暫停原因請見明細。"
         };
         Home.Visibility = VisibleIf(!busy && page == Page.Home);
         Analysis.Visibility = VisibleIf(!busy && page == Page.Analysis);
@@ -284,7 +285,7 @@ public partial class MainWindow : Window
         if (batch.PreviewError != null) notes.Add(batch.PreviewError);
         if (batch.Disk is {Status:not "complete"} report)
             notes.Add("磁碟分析：" + Units.Coverage(report.Status) + "。部分位置可能沒有讀取權限，容量只含已讀項目。");
-        if (batch.Preview is {Skipped:>0} preview)
+        if (batch.Preview is { } preview && (preview.Skipped>0 || preview.ReadErrors>0))
             notes.Add($"預覽共略過 {preview.Skipped:N0} 項，其中 {preview.ReadErrors:N0} 項讀取失敗。");
         return string.Join(" ",notes);
     }
@@ -343,16 +344,77 @@ public partial class MainWindow : Window
         ItemHint.ToolTip = ItemHint.Text;
     }
 
+    private CategoryNode[] groups = [], categories = [];
+    private CategoryNode? filter;
+    private bool syncingCategories;
+
     private void RefreshCategories()
     {
-        string? category = Categories.SelectedItem as string;
-        var names = new[]{"全部分類"}.Concat(review.Rows.Select(r=>r.File.Rule.Category).Distinct()).ToArray();
-        Categories.ItemsSource = names;
-        Categories.SelectedIndex = Math.Max(0,Array.IndexOf(names,category));
-        CandidateSize.Text = result?.Preview == null ? "—" : Units.Format(review.Total);
-        // WPF can preserve the category without raising SelectionChanged after an exclusion.
-        if (current==Page.Preview && active==null) ShowPreview();
+        var expanded=groups.Where(g=>g.Expanded).Select(g=>g.Name).ToHashSet();
+        groups=CategoryNode.Build(review.Rows);
+        categories=groups.SelectMany(g=>g.Children).ToArray();
+        foreach (var group in groups) group.Expanded=groups.Length==1 || expanded.Contains(group.Name);
+        // Keep a filter when editing exclusions, but never carry it into a new scan.
+        var next=active==null && filter!=null
+            ? (filter.Children.Length>0 ? groups : categories).FirstOrDefault(n=>n.Group==filter.Group && n.Name==filter.Name)
+            : null;
+        var repeated=categories.GroupBy(n=>n.Name).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+        syncingCategories=true;
+        try
+        {
+            Categories.ItemsSource=new[]{"全部分類"}.Concat(categories.Select(n=>
+                repeated.Contains(n.Name) ? $"{n.Group} · {n.Name}" : n.Name)).ToArray();
+            CategoryTree.ItemsSource=groups;
+        }
+        finally { syncingCategories=false; }
+        SetCategoryFilter(next);
+        ClearSelected.IsEnabled=groups.Any(g=>g.Chosen!=false);
+        string Amount(long bytes)=>result?.Preview==null ? "—" : Units.Format(bytes);
+        long selectable=review.Rows.Where(r=>r.File.CanSelect).Sum(r=>r.File.Size);
+        long analysis=review.Rows.Where(r=>r.File.Rule.Access==RuleAccess.AnalyzeOnly).Sum(r=>r.File.Size);
+        CandidateSize.Text=IdentifiedSize.Text=Amount(review.Total);
+        ActionableSize.Text=Amount(selectable);
+        AnalysisOnlySize.Text=Amount(analysis);
+        HeldSize.Text=Amount(review.Total-selectable-analysis);
         if (current==Page.Review && active==null) ShowReview();
+    }
+
+    private void UpdateCategoryChecks()
+    {
+        foreach (var node in categories) node.Refresh();
+        foreach (var node in groups) node.Refresh();
+        ClearSelected.IsEnabled=groups.Any(g=>g.Chosen!=false);
+    }
+
+    private void SetCategoryFilter(CategoryNode? node)
+    {
+        syncingCategories=true;
+        try
+        {
+            if (filter!=null && filter!=node) filter.Selected=false;
+            filter=node;
+            if (node!=null)
+            {
+                if (node.Children.Length==0) groups.First(g=>g.Name==node.Group).Expanded=true;
+                node.Selected=true;
+            }
+            bool parent=node is { Children.Length:>0 };
+            Categories.SelectedIndex=node==null ? 0 : parent ? -1 : Array.IndexOf(categories,node)+1;
+            GroupLabel.Text=parent ? $"{node!.Name} · 全部" : "";
+        }
+        finally { syncingCategories=false; }
+        if (current==Page.Preview && active==null) ShowPreview();
+    }
+
+    private void PickCategory(object sender,RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (!syncingCategories && e.NewValue is CategoryNode node) SetCategoryFilter(node);
+    }
+
+    private void ToggleCategory(object sender,RoutedEventArgs e)
+    {
+        if (sender is CheckBox {DataContext:CategoryNode {CanSelect:true} node})
+            review.SetAll(node.Rows.Where(r=>r.File.CanSelect),node.Chosen!=true);
     }
 
     private void DetailsClick(object sender,RoutedEventArgs e)
@@ -373,27 +435,27 @@ public partial class MainWindow : Window
 
     private void ShowPreview()
     {
-        var filtered = Categories.SelectedIndex > 0
-            ? review.Rows.Where(r=>r.File.Rule.Category == Categories.SelectedItem as string).ToArray() : review.Rows;
+        var filtered = filter?.Rows ?? review.Rows;
         PreviewList.ItemsSource = filtered;
         PreviewEmpty.Visibility = VisibleIf(filtered.Length==0);
         PreviewEmpty.Text = result == null ? "選擇路徑後按「開始掃描」，即可預覽候選項目。" :
             result.Preview == null ? "目前無法取得預覽。" :
             review.Hidden > 0 ? "所有候選都已排除。可在「排除清單」解除。" : "這個範圍內沒有符合規則的候選檔案。";
         ManageExclusions.Content = $"排除清單 ({review.ExcludedPaths.Length:N0})";
-        PreviewNote.Text = result?.Preview == null
-            ? "檢查暫存、錯誤傾印、DirectX、Chrome、Edge、npm、pip 與 NuGet。可先設定排除清單。"
-            : $"此分類 {filtered.Length:N0} 個  ·  {Units.Format(filtered.Sum(r=>r.File.Size))}     全部分類已排除 {review.Hidden:N0} 個  ·  關閉程式即清空排除清單";
-        SelectVisible.IsEnabled = ClearSelected.IsEnabled = filtered.Length > 0;
+        PreviewNote.Text = result?.Preview == null ? "排除清單只在本次開啟期間有效。"
+            : $"目前顯示 {filtered.Length:N0} 個  ·  {Units.Format(filter?.Bytes ?? review.Total)}      共排除 {review.Hidden:N0} 個";
+        SelectVisible.IsEnabled = filtered.Any(r=>r.File.CanSelect);
+        SelectVisible.ToolTip = SelectVisible.IsEnabled ? "勾選目前篩選範圍內的所有可選檔案。" : "目前清單沒有可勾選的項目。";
         Categories.IsEnabled = review.Rows.Length > 0;
     }
     private void FilterPreview(object sender,SelectionChangedEventArgs e)
     {
-        if (IsInitialized && current==Page.Preview) ShowPreview();
+        if (IsInitialized && !syncingCategories && Categories.SelectedIndex>=0)
+            SetCategoryFilter(Categories.SelectedIndex==0 ? null : categories[Categories.SelectedIndex-1]);
     }
     private void ToggleAll(object sender,RoutedEventArgs e)
     {
-        if (sender == SelectVisible) review.SetAll(PreviewList.Items.OfType<CandidateRow>(),true);
+        if (sender == SelectVisible) review.SetAll(PreviewList.Items.OfType<CandidateRow>().Where(r=>r.File.CanSelect),true);
         else review.SetAll(review.Rows,false);
     }
 }

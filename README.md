@@ -1,6 +1,6 @@
 # LocalSweep
 
-LocalSweep 0.6 是 Windows 11 x64 的繁體中文磁碟分析與清理工具。你可以逐層查看空間分布、檢視快取與暫存檔、比較兩次掃描並保留相符的勾選，再用三種策略演練清理結果。
+LocalSweep 0.7 是 Windows 11 x64 的繁體中文磁碟分析與清理工具。你可以逐層查看空間分布、檢視快取與暫存檔、比較兩次掃描並保留相符的勾選，再用三種策略演練清理結果。
 
 **本版可實際移動檔案。** 掃描、勾選與演練維持唯讀。只有在演練完成、核對整份清單、勾選同意並按下「移至資源回收筒」後才會開始清理。建議使用一般使用者權限。若 Windows 另行詢問是否永久刪除，請按取消。LocalSweep 不提供永久刪除或清空回收筒的功能。
 
@@ -25,14 +25,14 @@ pwsh -NoProfile -File .\Build.ps1
 1. 在「磁碟概覽」選擇磁碟、按「選擇資料夾」或輸入完整路徑，再按「開始掃描」。第一次可先選一個小資料夾。
 2. 在「空間分析」按大小查看本層項目，或切換到「大型檔案」。雙擊資料夾、按列上的箭頭或按 Enter 可重新掃描下一層。路徑左邊的向上按鈕可回上一層。
 3. 在「清理預覽」按列上的「明細」，可複製完整路徑，查看分類、精確位元組數、本機建立與修改時間、入選條件和可能影響。這些資料取自掃描當時，查看明細不會改變勾選。
-4. 勾選預設為空。「勾選此分類」加入目前顯示的項目，「取消勾選」清空所有分類的勾選。
+4. 展開左側群組，點群組或分類名稱篩選右側清單。點勾選框可切換該群組或分類內所有可選項目，部分勾選時顯示方塊。預設全部未勾選。「勾選目前清單」只加入目前可見範圍內的可選項目，「取消全部勾選」清空跨分類勾選。
 5. 如需中斷，按「取消掃描」並等候掃描停止。重新整理磁碟容量會保留目前路徑。一般「重新掃描」會立即清空原結果與勾選，即使中途取消也不會復原。想先看差異或保留勾選，請按「重新掃描並比較」。
 
 ### 清理複核
 
 1. 在「清理預覽」勾選一筆或多筆候選，按「清理複核」查看跨分類清單。也可從左側開啟這一頁。
 2. 輸入部分檔名、完整路徑中的一段文字或分類名稱。可搭配分類篩選，依掃描時的大小或修改日期排序。展開分類選單可看各類筆數與容量。「重設」會清除篩選並恢復預設排序，保留勾選。
-3. 按「重新核對全部」。即使搜尋沒有命中，也會核對全部已勾選的檔案。核對只讀取檔案和必要上層目錄的屬性，不讀取檔案內容，也不會重新掃描整顆磁碟。
+3. 按「重新核對全部」。即使搜尋沒有命中，也會核對全部已勾選的檔案。核對會查檔案身分、屬性、上層目錄、相關程序與鎖定狀態，不讀取檔案內容，也不會重新掃描整顆磁碟。
 4. 完成後可按狀態篩選。按「明細」可看完整路徑、掃描時的屬性和狀態說明，或排除該檔案與所在資料夾。按列上的「取消勾選」會同步更新清理預覽。
 
 | 狀態 | 含義 |
@@ -66,7 +66,7 @@ pwsh -NoProfile -File .\Build.ps1
 
 | 清理影響 | 說明 |
 | --- | --- |
-| 可重新產生 | 瀏覽器及 DirectX 快取，日後可能需要下載或重新編譯。 |
+| 可重新產生 | 瀏覽器、應用程式及顯示卡快取，日後可能需要下載或重新編譯。 |
 | 建議確認 | 一般暫存、pip 與 NuGet 快取，可能仍在使用或影響離線安裝。 |
 | 建議保留 | 傾印檔、npm 日誌，以及已知規則下的 `.log`、`.dmp` 檔案。副檔名不分大小寫，優先於快取分類。 |
 | 禁止納入 | 已變更、已不存在、被略過、無法確認或規則不明的項目。排除清單中的項目已從勾選移除。 |
@@ -79,7 +79,7 @@ pwsh -NoProfile -File .\Build.ps1
 
 1. 到「清理試算」按「開始演練」，選取保守、標準或深度策略。只有已完成演練且有納入項目時才能按「確認清單…」。深度策略可能包含日誌及傾印檔，請先確認是否還需要這些資料。
 2. 核對每筆完整路徑與大小。**搜尋和分類只影響畫面，確認清單包含該策略所有納入的勾選項目。** 若有不想清理的檔案，按「取消」，回到預覽取消勾選或排除，再重新演練。
-3. 勾選同意後按「移至資源回收筒」。程式限本機固定磁碟與內建規則，逐檔核對範圍、排除、檔案身分、大小和時間。無法確認身分、檔案已有變更、連結、多重硬連結或唯讀檔案會略過。應用程式仍可能占用檔案，請先儲存工作並關閉相關程式。
+3. 若清單含顯示卡快取，還要額外同意這一批的著色器重建影響。勾選同意後按「移至資源回收筒」。只允許本機固定磁碟上的內建規則。執行端會重新解析規則並核對檔案身分、路徑、大小、時間、排除清單和使用狀態。檔案變更、無法確認身分、連結、多重硬連結、唯讀或程式使用中都會略過。
 4. 執行中可看已處理筆數與總數。按「取消清理」「取消復原」或嘗試關窗會要求停止後續作業，已提交給 Windows 的當筆須等結果。若 Windows 正在詢問，請先處理該視窗。達 30 分鐘也會要求停止。已完成的操作仍會保留，視窗會停在報告頁。
 5. 完成後自動重掃原範圍，清空舊勾選。停止重掃不會撤回操作。取消、結果不明或重掃失敗時，請核對報告後再手動掃描。
 
@@ -101,7 +101,7 @@ pwsh -NoProfile -File .\Build.ps1
 
 | 操作 | 結果 |
 | --- | --- |
-| 保留相符項目 | 只考慮原已勾選、仍在新清單、完整路徑、規則、大小和兩個時間均相符的項目。確認後再核對一次，期間有變動的檔案不勾回。若沒有相符的原勾選，此按鈕停用。 |
+| 保留相符項目 | 只考慮原已勾選、仍在新清單、完整路徑、檔案身分、規則、操作權限、使用狀態、大小和兩個時間均相符的項目。確認後再核對一次，期間有變動的檔案不勾回。若沒有相符的原勾選，此按鈕停用。 |
 | 全部重新選擇 | 採用本次候選，清空所有勾選，保留排除清單。 |
 | 取消或關閉比較視窗 | 捨棄本次比較，保留上次掃描、篩選、勾選與核對紀錄。 |
 
@@ -121,23 +121,21 @@ pwsh -NoProfile -File .\Build.ps1
 
 ### 清理預覽涵蓋哪些檔案？
 
-只有所選範圍內、位於目前使用者 `%LOCALAPPDATA%` 下列位置，且建立和最後修改時間都已超過七天的檔案才會列入。預覽略過連結、系統及離線項目。
+清理預覽只查所選範圍內的已知目錄。建立和最後修改時間都須超過 7 天，MSI 安裝記錄則須超過 30 天。連結、離線與標記為系統的檔案會略過。重疊的路徑只計一次，操作權限、保留天數與策略門檻各自取較嚴格的限制。例如 Temp 裡的 NVIDIA 快取若為 `.tmp`，即使超過 90 天仍須額外同意，保守策略也會保留它。掃描遇到拒讀會顯示略過和讀取失敗筆數，繼續處理其他目錄，不會要求提升權限。
 
-| 分類 | 相對位置 | 檔案範圍 |
+| 群組 | 預覽範圍 | 操作限制 |
 | --- | --- | --- |
-| 使用者暫存 | `Temp` | `.tmp`、`.temp`、`.log` |
-| 錯誤傾印 | `CrashDumps` | `.dmp` |
-| DirectX | `D3DSCache` | 著色器快取 |
-| Chrome | `Google\Chrome\User Data\Default\Cache\Cache_Data` | 預設設定檔的網頁快取 |
-| Edge | `Microsoft\Edge\User Data\Default\Cache\Cache_Data` | 預設設定檔的網頁快取 |
-| Chrome 程式碼快取 | `Google\Chrome\User Data\Default\Code Cache\js` | JavaScript 快取 |
-| Edge 程式碼快取 | `Microsoft\Edge\User Data\Default\Code Cache\js` | JavaScript 快取 |
-| npm 日誌 | `npm-cache\_logs` | `.log` |
-| pip 下載快取 | `pip\Cache\http-v2` | HTTP 回應快取 |
-| pip 套件快取 | `pip\Cache\wheels` | `.whl` |
-| NuGet 快取 | `NuGet\v3-cache` | `.dat` |
+| 使用者 | 本機應用程式資料下的 `Temp`（`.tmp`、`.temp`、`.log`）和 `CrashDumps`（`.dmp`） | MSI 記錄另列。其他日誌與傾印只可能納入深度策略 |
+| 瀏覽器 | Chrome、Edge、Brave、Opera 的 `Default`、`Profile 數字` 下的 `Cache\Cache_Data`、`Code Cache\js`、`GPUCache` 及瀏覽器根目錄的 `ShaderCache`。Opera 也辨識 Stable 舊版配置。Firefox 辨識本機 `Profiles` 的直接子目錄下的 `cache2`、`startupCache` | 關閉相關程式後重新掃描。登入資料、Cookie、歷程、書籤及擴充功能不列入 |
+| 應用程式 | Discord、Slack、Teams 經典版及新版 WebView 設定檔、VS Code 的 `Cache`、`Code Cache`、`GPUCache`，另含 VS Code 的 `CachedData` | 只辨識指定快取位置，保留聊天、離線資料及工作區設定 |
+| 顯示卡 | DirectX 的 `D3DSCache`、NVIDIA 的 `DXCache`、`GLCache`、`NV_Cache`、AMD 的 `DXCache`、`GLCache`、`VkCache`、Intel 的 `ShaderCache` | 額外確認。下次啟動遊戲或應用程式可能因重新編譯而短暫卡頓 |
+| 開發工具 | npm 的 `_logs`（`.log`）、pip 的 `http-v2` 與 `wheels`（`.whl`）、NuGet 的 `v3-cache`（`.dat`） | 依策略和使用狀態決定。若要離線安裝或追查錯誤，建議保留 |
+| 開發工具 | npm `_cacache`、pnpm `store`、Yarn `Cache`、pip 舊版 `http`、NuGet `plugins-cache`、Cargo `registry\cache`、Bun `install\cache` | 僅分析，交由原套件工具管理 |
+| Windows | 系統 Temp 的暫存及日誌、使用者及系統 Temp 的 `MSI*.log`、WER 的 ReportQueue 和 ReportArchive、檔案總管第一層 `thumbcache_*.db`、Windows Update 的 SoftwareDistribution 下載目錄 | 僅分析。不停止服務、不變更更新檔案 |
 
-上述 11 類只比對表中位置，未涵蓋其他瀏覽器設定檔或自訂快取目錄。例如，下載資料夾裡的 `example.tmp` 會計入空間分析，但不會出現在清理預覽。即使列為候選，檔案仍可能在使用中或有診斷價值。
+**全部已辨識 = 可勾選 + 僅分析 + 暫停**，統計會扣除排除清單。可勾選包含需額外確認的檔案。若相關程式正在執行、設定檔或檔案正被鎖定、屬性為唯讀，或無法確認身分及使用狀態，請查看暫停列的「明細」。程式不會強制關閉其他應用程式。關閉相關程式後請重新掃描，原先無法勾選的檔案不會自動被選取。
+
+使用 Windows 已知資料夾解析位置，不會在任意目錄找同名快取或自行猜測自訂快取位置。例如，下載資料夾裡的 `example.tmp` 會計入空間分析，但不會出現在清理預覽。辨識依據是路徑、檔名、時間及使用狀態，無法保證檔案日後不再需要。
 
 ### 容量與隱私
 
@@ -148,6 +146,8 @@ pwsh -NoProfile -File .\Build.ps1
 ## 開發與測試
 
 [WPF 介面](src/MainWindow.xaml) 由 [視窗程式](src/MainWindow.xaml.cs) 協調。[Scanner.cs](src/Scanner.cs) 使用 Mole 的 JSON 模式分析磁碟，[Candidates.cs](src/Candidates.cs) 獨立判斷預覽候選。[ReviewPage.cs](src/ReviewPage.cs) 透過 [Revalidator.cs](src/Revalidator.cs) 核對勾選的檔案，由 [ReviewSummary.cs](src/ReviewSummary.cs) 統計結果。
+
+[RuleCatalog.cs](src/RuleCatalog.cs) 解析內建目錄和設定檔，[UsageGuard.cs](src/UsageGuard.cs) 核對程序和鎖定，[CategoryNode.cs](src/CategoryNode.cs) 連動分類樹與勾選狀態。[CatalogChecks.cs](tests/CatalogChecks.cs)、[RuleChecks.cs](tests/RuleChecks.cs) 和 [CategoryWindowChecks.cs](tests/CategoryWindowChecks.cs) 以隔離資料夾與模擬回收筒測試規則重疊、拒讀、暫停、分類篩選與額外同意。
 
 [ScanComparison.cs](src/ScanComparison.cs) 比較候選並準備勾選結果。[ComparisonFlow.cs](src/ComparisonFlow.cs) 協調背景掃描、取消與確認，[比較視窗](src/ComparisonWindow.xaml) 與候選明細共用[屬性表](src/AttributeTable.xaml)。[ComparisonChecks.cs](tests/ComparisonChecks.cs) 和 [WindowChecks.cs](tests/WindowChecks.cs) 涵蓋比較、勾選與取消流程。
 

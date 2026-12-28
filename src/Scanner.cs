@@ -10,6 +10,9 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
 {
     private const string AnalyzerHash = "49D4363E4467EE784BC9F7AAA96CBBF62AECE4D87F34072FD00D049CF85EB85F";
     private readonly string analyzer = engine ?? Path.Combine(AppContext.BaseDirectory, "engine", "analyze.exe");
+    internal RuleRoots? Locations { get; init; }
+    internal Func<DirectoryInfo,IEnumerable<FileSystemInfo>> ReadDirectory { get; init; } =
+        folder=>folder.EnumerateFileSystemInfos();
 
     public static string LocalDirectory(string path)
     {
@@ -32,7 +35,12 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
         token.ThrowIfCancellationRequested();
         var root = await Task.Run(() => LocalDirectory(path),token).ConfigureAwait(false);
         var disk = Capture(() => Analyze(root,token), "磁碟分析失敗，請確認分析引擎完整且目錄可讀。");
-        var preview = Capture(() => Task.Run(() => FindCandidates(root,rules ?? StandardRules(),token),token),
+        var preview = Capture(() => Task.Run(() =>
+        {
+            int errors=0;
+            var targets=rules ?? RuleCatalog.ForScope(root,Locations ?? RuleRoots.Current,token,out errors);
+            return FindCandidates(root,targets,token,errors);
+        },token),
             "無法取得清理預覽，請檢查目錄權限。");
         await Task.WhenAll(disk,preview).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();

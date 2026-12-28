@@ -16,11 +16,16 @@
             <Border Background="#FFF2DB" CornerRadius="8" Margin="0,12,0,12" Padding="12,9">
                 <TextBlock Name="Warning" Foreground="#804815" TextWrapping="Wrap" LineHeight="21"/>
             </Border>
-            <CheckBox Name="Acknowledge" VerticalContentAlignment="Center" Margin="1,1,0,15" Foreground="#182A46"/>
+            <CheckBox Name="ExtraConsent" Visibility="Collapsed" VerticalContentAlignment="Center" Margin="1,0,0,10"
+                      Foreground="#804815" Checked="ConsentChanged" Unchecked="ConsentChanged">
+                <TextBlock Name="ExtraText" TextWrapping="Wrap"/>
+            </CheckBox>
+            <CheckBox Name="Acknowledge" VerticalContentAlignment="Center" Margin="1,1,0,15" Foreground="#182A46"
+                      Checked="ConsentChanged" Unchecked="ConsentChanged"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Name="Decline" Content="取消" Width="92" IsCancel="True" Style="{StaticResource Outline}" Margin="0,0,9,0"/>
                 <Button Name="Accept" Style="{StaticResource Main}" Click="AcceptClick"
-                        IsEnabled="{Binding IsChecked,ElementName=Acknowledge}" ToolTipService.ShowOnDisabled="True"
+                        IsEnabled="False" ToolTipService.ShowOnDisabled="True"
                         ToolTip="請先閱讀清單並勾選確認。"/>
             </StackPanel>
         </StackPanel>
