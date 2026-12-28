@@ -42,7 +42,10 @@ internal static class WindowChecks
                 target ??= window;
                 target.UpdateLayout();
                 var client=target is MainWindow ? (FrameworkElement)target.Content : target;
-                var image = new RenderTargetBitmap((int)client.ActualWidth, (int)client.ActualHeight, 96,96,PixelFormats.Pbgra32);
+                var dpi=VisualTreeHelper.GetDpi(target);
+                var image = new RenderTargetBitmap((int)Math.Ceiling(client.ActualWidth*client.LayoutTransform.Value.M11*dpi.DpiScaleX),
+                    (int)Math.Ceiling(client.ActualHeight*client.LayoutTransform.Value.M22*dpi.DpiScaleY),
+                    dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
                 image.Render(target);
                 var png = new PngBitmapEncoder();
                 png.Frames.Add(BitmapFrame.Create(image));
@@ -227,6 +230,27 @@ internal static class WindowChecks
                     window.Width=920; window.Height=620;
                     await Task.Delay(100);
                     Save("previewCompact");
+                    window.Width=740; window.Height=495;
+                    await Task.Delay(150);
+                    var client=(FrameworkElement)window.Content;
+                    Require(window.ActualWidth<=742 && window.ActualHeight<=497 &&
+                        client.LayoutTransform.Value.M11 is >0 and <1 &&
+                        Visuals<Button>(window).Where(b=>b.IsVisible && b.IsEnabled).All(b=>
+                        {
+                            var end=b.TranslatePoint(new Point(b.ActualWidth,b.ActualHeight),window);
+                            return end.X<=window.ActualWidth+1 && end.Y<=window.ActualHeight+1;
+                        }),"F12 small work area keeps active controls inside the window");
+                    Save("previewSmall");
+                    var originalDpi=(int)Math.Round(VisualTreeHelper.GetDpi(window).PixelsPerInchX);
+                    DpiChecks.Resize(window,144,740,495,Require);
+                    await Task.Delay(100);
+                    Require(DpiChecks.Inside(window,Find<Button>("SelectVisible")),"F12 scaled selection hit test");
+                    Click(Find<Button>("SelectVisible"));
+                    Require(Find<TextBlock>("SelectedSize").Text=="400 B","F12 selection works at 150 percent");
+                    Save("preview144");
+                    Click(Find<Button>("ClearSelected"));
+                    DpiChecks.Resize(window,originalDpi,920,620,Require);
+                    await Task.Delay(100);
                     Click(Find<Button>("SelectVisible"));
                     Click(Find<Button>("ClearSelected"));
                     Require(Find<TextBlock>("SelectedSize").Text=="0 B"
@@ -523,6 +547,8 @@ internal static class WindowChecks
                     await CategoryWindowChecks.Run(Require,Click,Save);
                     await DeepWindowChecks.Run(Require,Click,Save);
                     await FilesWindowChecks.Run(Require,Click,Save);
+                    await MaintenanceChecks.RunWindows((name,result)=>Require(result,name),Save);
+                    await Phase18Checks.Windows((name,result)=>Require(result,name),Save);
                     await AppsChecks.Window(Require,Click,Save);
                     ok=true;
                 }

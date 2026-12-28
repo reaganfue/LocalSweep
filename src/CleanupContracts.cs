@@ -22,6 +22,10 @@ internal sealed record WorkItem(Candidate File, RecycleReceipt? Restore=null, st
     public string Name => System.IO.Path.GetFileName(File.Path);
     public string Amount => Units.Format(File.Size);
     internal bool Confirmed { get; init; }
+    internal ScopeProof? Proof { get; init; }
+    public bool HasChildren => Proof is { Folder:true, Count:>1 };
+    public string[] Children => HasChildren ? Proof!.Contents.Skip(1).ToArray() : [];
+    public string ChildSummary => $"查看目錄內容（{Proof?.Count-1:N0} 筆，含子資料夾）";
     public string Detail => File.Rule.Category+"　·　"+(ImpactNote ?? File.Rule.Reason)+
         (Restore==null && File.Rule.Access==RuleAccess.Confirm ? "　·　需額外確認" : "");
 }

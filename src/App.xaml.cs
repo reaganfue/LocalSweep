@@ -1,3 +1,26 @@
 using System.Windows;
 namespace LocalSweep;
-public partial class App : Application { }
+public partial class App : Application
+{
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        Invocation? request=null;
+        if(e.Args.Length>0)
+        {
+            try { request=CommandRouter.Parse(e.Args); }
+            catch(ArgumentException) { }
+            if(request?.Gui!=true)
+            {
+                ShutdownMode=ShutdownMode.OnExplicitShutdown;
+                try { Shutdown(await CommandRouter.Run(e.Args)); }
+                catch { Shutdown(2); }
+                return;
+            }
+        }
+        var main=new MainWindow();
+        MainWindow=main;
+        main.Show();
+        if(request!=null) _=main.Dispatcher.InvokeAsync(()=>main.OpenCommand(request.Command,request.Path));
+    }
+}

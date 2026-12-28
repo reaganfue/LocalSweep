@@ -107,6 +107,22 @@ internal static class ExecutionChecks
                     var valid=new RecycleSink(new(file),root,folder,default);
                     check("F6 native callback positive control no operations queued",valid.PreDeleteItem(0x80,source)==0);
                     check("F6 no repeat callback",valid.PreDeleteItem(0x80,source)<0);
+                    var fileResult=new RecycleSink(new(file),root,folder,default);
+                    fileResult.PostDeleteItem(0x80,source,0x270008,source);
+                    check("RC single-file recycle informational callback permits final verification",
+                        fileResult.NativeResult==0x270008 && fileResult.Result==0 && fileResult.Output==file.Path && fileResult.ItemId!=null);
+                    var moveResult=new RecycleSink(collision,root,folder,default);
+                    moveResult.PostMoveItem(0,source,source,0,0x270008,source);
+                    check("RC single-file restore informational callback permits final verification",
+                        moveResult.NativeResult==0x270008 && moveResult.Result==0 && moveResult.Output==file.Path);
+                    var pending=new RecycleSink(new(file),root,folder,default);
+                    pending.PostDeleteItem(0x80,source,0x270010,source);
+                    check("RC pending status cannot pass",pending.Result!=0);
+                    var noItem=new RecycleSink(new(file),root,folder,default);
+                    noItem.PostDeleteItem(0x80,source,0x270008,null);
+                    check("RC informational status without returned item cannot pass",noItem.Result!=0);
+                    fileResult.PostDeleteItem(0x80,source,0,source);
+                    check("RC duplicate callback still invalidates verification",fileResult.Result<0);
                     var changed=new RecycleSink(new(file with {Size=file.Size+1}),root,folder,default);
                     check("F6 pre-callback rejects changed size",changed.PreDeleteItem(0x80,source)<0);
                 }

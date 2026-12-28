@@ -9,10 +9,11 @@ public partial class ConfirmWindow : Window
     {
         batch=request;
         InitializeComponent();
+        Viewport.Fit(this);
         bool undo=request.Restoring;
         Title=TitleText.Text=undo ? "確認復原至原位置" : "確認移至資源回收筒";
         Total.Text=Units.Format(request.Items.Sum(x=>x.File.Size));
-        Description.Text=$"{request.Policy.Name}　·　共 {request.Items.Count:N0} 個檔案　·　"+
+        Description.Text=$"{request.Policy.Name}　·　共 {request.Items.Count:N0} 項　·　"+
             (undo ? "下列為原始路徑，復原前會再核對。" : "包含篩選隱藏的納入項目，執行前會逐檔核對。");
         Files.ItemsSource=request.Items;
         Warning.Text=undo ? "已存在同名檔案或原資料夾已變更時會略過。復原會清除目前勾選並切回原掃描範圍。取消只會停止後續操作。" :
@@ -27,6 +28,7 @@ public partial class ConfirmWindow : Window
                 .GroupBy(i=>i.File.Rule.Group).Select(group=>group.Key switch
                 {
                     "開發專案" => $"專案快取 {group.Count():N0} 個，之後可能要連線重建",
+                    "進階清理" => $"進階項目 {group.Count():N0} 筆，目錄將連同全部內容移動。請先停止建置及寫入",
                     "安裝檔" => $"安裝或下載檔 {group.Count():N0} 個，可能失去離線安裝或續傳能力",
                     _ => $"顯示卡快取 {group.Count():N0} 個，重新編譯可能造成短暫卡頓"
                 });

@@ -1,0 +1,40 @@
+name: Publish verified LocalSweep
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Windows build run on main
+        type: string
+        required: true
+      commit_sha:
+        description: Approved 40-character main commit with existing v1.0.0 tag
+        type: string
+        required: true
+      checksums_sha256:
+        description: SHA256 of the reviewed SHA256SUMS.txt
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: release-v1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'reaganfue/LocalSweep'
+    runs-on: windows-2025
+    environment: release
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check approval, download the same build, verify the draft and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_RUN: ${{ inputs.build_run_id }}
+          APPROVED_COMMIT: ${{ inputs.commit_sha }}
+          APPROVED_DIGEST: ${{ inputs.checksums_sha256 }}
+        run: ./packaging/Release.ps1 -Publish

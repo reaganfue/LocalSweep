@@ -75,6 +75,23 @@ internal sealed class CleanupExecution
             ()=>model.LastSimulation==plan && model.SimulationRoot==root) { DeepScan=model.DeepScan };
     }
 
+    internal static CleanupExecution Reviewed(IReadOnlyList<ScopeProof> proofs)
+    {
+        if (proofs.Count==0) throw new InvalidOperationException("尚未核准任何項目。");
+        var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var drive=proofs[0].File.Path[..3];
+        foreach(var proof in proofs)
+            if (!paths.Add(proof.File.Path) || !proof.File.Path.StartsWith(drive,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("請分磁碟處理，勿重複選取。");
+        foreach (var path in paths)
+            for (string? p=Path.GetDirectoryName(path);p!=null;p=Path.GetDirectoryName(p))
+                if (paths.Contains(p)) throw new InvalidOperationException("請勿同時勾選上層目錄及其內容。");
+        var root=proofs[0].File.Rule.Root;
+        while (!paths.All(p=>Scanner.Within(p,root))) root=Path.GetDirectoryName(root)!;
+        return new(root,new CleanupPolicy("進階清理",0,Impact.Preserve),
+            proofs.Select(p=>new WorkItem(p.File){Proof=p}).ToArray(),new Exclusions(),0);
+    }
+
     internal static CleanupExecution? Restore(ExecutionReport report,ExecutionRow? only=null)
     {
         var files=report.Rows.Where(row=>row.CanRestore && (only==null || ReferenceEquals(row,only)))
@@ -129,6 +146,7 @@ internal sealed class CleanupExecution
                 if ((result.State==Outcome.Recycled && (Restoring || result.Receipt==null)) ||
                     (result.State==Outcome.Restored && !Restoring))
                     result=BinResult.Uncertain();
+                if(result.State==Outcome.Recycled) item.Proof?.Recycled();
             }
             catch (Exception ex)
             {
@@ -153,6 +171,12 @@ internal sealed class CleanupExecution
         if (item.Restore!=null)
         {
             if (item.Restore.Consumed) return Skip("復原憑據已使用。");
+        }
+        else if (item.Proof is { } proof)
+        {
+            if (!confirmed || !ReferenceEquals(proof.File,file) ||
+                FileIdentity.Read(file.Rule.Root,directory:true) is not { } parent || !proof.Current(parent))
+                return Skip("項目身分、內容、排除範圍或核准條件已變動。");
         }
         else
         {

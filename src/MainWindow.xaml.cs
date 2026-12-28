@@ -24,7 +24,11 @@ public partial class MainWindow : Window
     private string? chosenRoot;
     private string? message;
 
-    public MainWindow() : this(new Scanner(),new WindowsRecycleBin()) => AppsView.EnableWindows();
+    public MainWindow() : this(new Scanner(),new WindowsRecycleBin())
+    {
+        AppsView.EnableWindows();
+        LoadPreferences();
+    }
 
     public MainWindow(Scanner scanner) : this(scanner,null) { }
 
@@ -34,7 +38,10 @@ public partial class MainWindow : Window
         recycleBin=bin;
         this.scanner = scanner;
         InitializeComponent();
+        Viewport.Fit(this);
         AppsView.PreviewRequested+=PreviewResidue;
+        AppsView.Advanced.Click+=AdvancedClick;
+        FilesView.ReviewSelected.Click+=ReviewUsage;
         Simulation.RunSimulation.Click += RunDryRun;
         Simulation.CanExecuteCleanup=bin!=null;
         Simulation.PrepareCleanup.Click += ConfirmCleanup;
@@ -171,7 +178,7 @@ public partial class MainWindow : Window
         {
             Page.Home => "深層掃描會另查專案快取與舊安裝檔。",
             Page.Apps => "查看已安裝的桌面程式，透過 Windows 解除安裝，或檢查疑似殘留的快取。",
-            Page.Files => "探索目錄、找出大型與重複檔案。分析結果不會改變清理勾選。",
+            Page.Files => "探索目錄與重複檔案。需要移動時請另行核對所選項目。",
             Page.Analysis => "依占用空間排序。雙擊資料夾可掃描下一層。",
             Page.Review => "核對全部勾選項目的檔案屬性。容量依掃描時的大小試算，不會刪除檔案。",
             Page.Simulation => "先執行唯讀演練，再檢查清單。確認後才會將檔案移至資源回收筒。",

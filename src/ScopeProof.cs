@@ -1,0 +1,146 @@
+using System.IO;
+using System.Security.Principal;
+
+namespace LocalSweep;
+
+internal enum ReviewKind { Storage, Project, Installer, Residue, Analysis }
+internal sealed record TargetSpec(string Path,string Category,string Reason,bool Directory,
+    Func<bool> StillValid,ReviewKind Kind,string? Hold=null,Action? Recycled=null);
+
+// An in-memory capability, never reconstructed from settings, reports or CLI input.
+internal sealed class ScopeProof
+{
+    private sealed record Stamp(string Relative,FileIdentity Identity,bool Folder,long Size,
+        DateTime Created,DateTime Modified,FileAttributes Attributes);
+    private readonly Stamp[] tree;
+    private readonly TargetSpec target;
+    private readonly Exclusions excluded;
+    private readonly FileIdentity parent;
+    internal Candidate File { get; }
+    internal bool Folder => target.Directory;
+    internal void Recycled() => target.Recycled?.Invoke();
+    internal int Count => tree.Length;
+    internal IEnumerable<string> Contents => tree.Select(s=>s.Relative.Length==0 ? File.Path : s.Relative);
+    private ScopeProof(TargetSpec source,Exclusions exclusions,FileIdentity parentId,Stamp[] nodes)
+    {
+        tree=nodes;
+        parent=parentId;
+        target=source;
+        excluded=exclusions;
+        var rule=new Rule(Path.GetDirectoryName(source.Path)!,source.Category,source.Reason)
+        {
+            Id="review."+source.Kind, Group="進階清理", Impact=Impact.Confirm, Access=RuleAccess.Confirm, MinDays=0
+        };
+        File=new Candidate(source.Path,nodes.Sum(s=>s.Size),nodes[0].Modified,rule)
+            {Created=nodes[0].Created,Identity=nodes[0].Identity};
+    }
+
+    internal static bool Elevated() =>
+        new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+
+    internal static ScopeProof Capture(TargetSpec source,Exclusions exclusions,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (source.Hold!=null) throw new IOException(source.Hold);
+        var path=source.Path;
+        string? folder=Path.GetDirectoryName(path);
+        if (folder==null || !Path.IsPathFullyQualified(path) || Path.GetFullPath(path)!=path ||
+            path.Length<4 || path[1]!=':' || new DriveInfo(path[..3]).DriveType!=DriveType.Fixed ||
+            path.AsSpan(3).Contains(':') || path.Split('\\').Any(p=>p.EndsWith(' ')||p.EndsWith('.')) ||
+            Scanner.LocalDirectory(folder)!=folder || FileIdentity.Read(folder,directory:true) is not { } id)
+            throw new IOException("只支援可核對的本機固定磁碟路徑。");
+        if (!Permitted(source,exclusions)) throw new IOException("已排除、受保護、使用中，或規則已失效。");
+        var nodes=Snapshot(path,source.Directory,true,token);
+        return new(source,exclusions.Copy(),id,nodes);
+    }
+
+    private static bool Permitted(TargetSpec source,Exclusions exclusions)
+    {
+        string path=source.Path;
+        if (exclusions.Matches(path) || exclusions.Entries.Any(x=>Scanner.Within(x,path)) ||
+            Scanner.Within(AppContext.BaseDirectory,path) || ProtectedPaths.IsSensitiveTree(path)) return false;
+        foreach(var special in new[]{Environment.SpecialFolder.Windows,Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.CommonApplicationData,
+            Environment.SpecialFolder.UserProfile,Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolder.MyDocuments,Environment.SpecialFolder.ApplicationData,
+            Environment.SpecialFolder.LocalApplicationData,Environment.SpecialFolder.MyMusic,
+            Environment.SpecialFolder.MyPictures,Environment.SpecialFolder.MyVideos})
+        {
+            string root=Environment.GetFolderPath(special);
+            if (root.Length==0) continue;
+            if (Scanner.Within(root,path)) return false;
+            if (!Scanner.Within(path,root)) continue;
+            if (special==Environment.SpecialFolder.Windows &&
+                (source.Kind!=ReviewKind.Storage || !Elevated())) return false;
+            if ((special is Environment.SpecialFolder.ProgramFiles or Environment.SpecialFolder.ProgramFilesX86) &&
+                source.Kind!=ReviewKind.Residue) return false;
+            if ((special is Environment.SpecialFolder.CommonApplicationData or Environment.SpecialFolder.LocalApplicationData
+                or Environment.SpecialFolder.ApplicationData) && source.Kind==ReviewKind.Analysis) return false;
+        }
+        if (source.Kind==ReviewKind.Analysis)
+        {
+            string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!Scanner.Within(path,profile) || Scanner.Within(path,Path.Combine(profile,"AppData")) ||
+                Scanner.Within(Path.Combine(profile,"Downloads"),path) ||
+                Scanner.Within(Path.Combine(profile,"OneDrive"),path)) return false;
+        }
+        return source.StillValid();
+    }
+
+    private static Stamp[] Snapshot(string root,bool folder,bool checkSafety,CancellationToken token)
+    {
+        var entries=new List<Stamp>();
+        var pending=new Stack<string>();
+        pending.Push(root);
+        var guard=new Rule(Path.GetPathRoot(root)!,"","");
+        while(pending.TryPop(out string? path))
+        {
+            token.ThrowIfCancellationRequested();
+            var attrs=System.IO.File.GetAttributes(path);
+            bool directory=attrs.HasFlag(FileAttributes.Directory);
+            if (entries.Count>=250000 || (path==root && directory!=folder) ||
+                (attrs & (FileInventory.Skip|FileAttributes.ReadOnly))!=0 ||
+                (checkSafety && ProtectedPaths.Contains(path,guard)) ||
+                Path.GetFileName(path).EndsWith(' ') || Path.GetFileName(path).EndsWith('.'))
+                throw new IOException("目錄過大、檔案受保護、唯讀、離線或包含連結。");
+            string relative=path==root ? "" : Path.GetRelativePath(root,path);
+            if (directory)
+            {
+                if (FileIdentity.Read(path,directory:true) is not { } identity)
+                    throw new IOException("目錄無法核對。");
+                entries.Add(new(relative,identity,true,0,System.IO.File.GetCreationTimeUtc(path),
+                    System.IO.File.GetLastWriteTimeUtc(path),attrs));
+                foreach(var child in Directory.EnumerateFileSystemEntries(path))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (entries.Count+pending.Count>=250000) throw new IOException("單一目錄超過 250,000 項。");
+                    pending.Push(child);
+                }
+            }
+            else
+            {
+                var file=FileIdentity.Inspect(path);
+                if (file==null || !FileIdentity.Available(path)) throw new IOException("檔案使用中、連結或無法讀取。");
+                entries.Add(new(relative,file.Identity,false,file.Size,file.Created,file.Modified,attrs));
+            }
+        }
+        return entries.OrderBy(s=>s.Relative,StringComparer.Ordinal).ToArray();
+    }
+
+    internal bool At(string path,bool before,CancellationToken token=default)
+    {
+        try
+        {
+            if (before && (path!=File.Path || !Permitted(target,excluded))) return false;
+            return Snapshot(path,Folder,before,token).SequenceEqual(tree);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return false; }
+    }
+
+    internal bool Current(FileIdentity parentId,CancellationToken token=default) =>
+        parent==parentId && Scanner.LocalDirectory(File.Rule.Root)==File.Rule.Root && At(File.Path,true,token);
+
+    internal bool Authorizes(WorkItem item) => ReferenceEquals(item.File,File) &&
+        (item.Restore is { } r ? !r.Consumed && ReferenceEquals(r.Original,File) && r.Parent==parent : item.Confirmed);
+}

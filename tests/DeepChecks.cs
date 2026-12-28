@@ -5,6 +5,7 @@ internal static class DeepChecks
 {
     internal static async Task Run(Action<string,bool> check)
     {
+        await InstallerChecks.Run(check);
         var folder=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","deep",Guid.NewGuid().ToString("N")))).FullName;
         string Full(string relative)=>Path.Combine(folder,relative);
         var roots=new RuleRoots(Full("Local"),Full("Roaming"),folder,Full("Windows"),Full("ProgramData"));
@@ -25,8 +26,8 @@ internal static class DeepChecks
         string[] build=[
             Seed(@"web\.next\cache\webpack\client\0.pack"), Seed(@"web\node_modules\.cache\babel-loader\entry.json"),
             Seed(@"py\__pycache__\main.cpython-312.pyc"),Seed(@"proj\obj\project.assets.json")];
-        string[] downloads=[Seed(@"Downloads\ToolSetup.exe"),Seed(@"Downloads\old.msi"),
-            Seed(@"Downloads\pkg.msix"),Seed(@"Downloads\missing.msi.crdownload"),Seed(@"Downloads\setup.exe.part")];
+        string[] downloads=InstallerChecks.Create(Full("Downloads"));
+        var originals=downloads.ToDictionary(p=>p,File.ReadAllBytes);
         Seed(@"Downloads\missing.zip.crdownload");
         foreach(var item in new[]{@"web\src\main.js",@"web\node_modules\pkg\index.js",@"web\.next\cache\secret.env",
             @"other\.next\cache\webpack\client\0.pack",@"py\__pycache__\lost.cpython-312.pyc",
@@ -39,7 +40,7 @@ internal static class DeepChecks
         check("D8 ordinary scan remains opt-in",baseline.Items.Length==0);
         var result=(await scanner.ScanAsync(folder,default,true)).Preview!;
         check("D8 Node Python .NET verified output",build.All(path=>result.Items.Any(f=>f.Path==path)));
-        check("I8 named installers and incomplete downloads",downloads.All(path=>result.Items.Any(f=>f.Path==path)));
+        check("I8 five distinct installer formats",downloads.All(path=>result.Items.Any(f=>f.Path==path)));
         check("D8 I8 no ordinary files, nested downloads or unmarked fake projects",
             result.Items.Length==build.Length+downloads.Length &&
             result.Items.All(f=>build.Contains(f.Path) || downloads.Contains(f.Path)));
@@ -98,8 +99,9 @@ internal static class DeepChecks
         check("D8 invalidated project marker blocks reconstruction and revalidation",
             child.Items is [var old] && !WindowsRecycleBin.MatchesCatalog(old,roots) &&
             Revalidator.Observe(old,folder,DateTime.UtcNow).Reason.Contains("標記"));
-        check("D8 I8 all isolated inputs remain in place",build.Concat(downloads).Append(marker)
-            .All(p=>File.ReadAllBytes(p).SequenceEqual(new byte[]{1,2,3,4,5})));
+        check("D8 I8 all isolated inputs remain in place",build.Append(marker)
+            .All(p=>File.ReadAllBytes(p).SequenceEqual(new byte[]{1,2,3,4,5})) &&
+            originals.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)));
 
         // A package store may contain source projects, or even be the redirected Downloads folder.
         // A missing/failed stricter traversal must never let a second rule authorize the file.

@@ -11,7 +11,16 @@ internal static class AppsWindows
 {
     private const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
-    internal static AppServices Services() => new(Read,ProductName,Launch,RuleRoots.Current);
+    internal static AppServices Services() => new(Read,ProductName,Launch,RuleRoots.Current)
+    {
+        ReserveMsi=(selected,token)=>
+        {
+            var catalog=RemovalWindows.Read(false,token);
+            var match=catalog.Items.SingleOrDefault(i=>i.Registration==selected);
+            return match is {Type:"MSI"} && catalog.Current(match) &&
+                RemovalWindows.Product(match)==AppPresence.Present && RemovalFlow.Session.TryAdd(match.Key,0);
+        }
+    };
 
     private static bool ReadError(Exception error) =>
         error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException;

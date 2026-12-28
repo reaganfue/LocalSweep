@@ -10,6 +10,7 @@ public partial class MainWindow
 
     private async void ConfirmCleanup(object sender,RoutedEventArgs e)
     {
+        if (archive.Warning!=null) { MessageBox.Show(this,archive.Warning,"無法清理");return; }
         if (active!=null || OwnedWindows.Count!=0 || recycleBin==null || current!=Page.Simulation ||
             chosenRoot==null || review.LastSimulation is not { } plan) return;
         int index=Simulation.StrategyIndex;
@@ -82,6 +83,8 @@ public partial class MainWindow
             report.RescanNote="舊掃描已失效，請重新掃描。";
             if (report.Uncertain)
                 report.RescanNote="結果不明，請先核對原位置與回收筒。";
+            else if (order.Items.Any(i=>i.Proof!=null))
+                report.RescanNote="進階項目已逐筆核對。請回到原工具重新掃描。";
             else if (!linked.IsCancellationRequested)
             {
                 BusyTitle.Text="正在重新掃描原範圍";
@@ -106,6 +109,8 @@ public partial class MainWindow
             }
             if (timeout.IsCancellationRequested) report.RescanNote="已達 30 分鐘，停止後續作業。"+report.RescanNote;
             History.Publish(report);
+            try { archive.Record(OperationEvent.From(report)); }
+            catch(Exception ex) { History.Notice.Text="報告只保留在本次工作階段。"+ex.Message; }
             LoadDrives();
         }
         catch (Exception ex)

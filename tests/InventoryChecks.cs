@@ -110,5 +110,6 @@ internal static class InventoryChecks
             DuplicateFinder.FindAsync(copies,1,progress,token)));
         check("F10 comparison does not change files",Snapshot().SequenceEqual(before));
         check("V10 viewing a previous batch does not rescan",scan.Children(root).Length==4 && scan.Bytes==10);
+        PerformanceChecks.Run(check);
     }
 }

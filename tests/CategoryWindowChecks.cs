@@ -151,6 +151,11 @@ internal static class CategoryWindowChecks
                     require(!yes.IsEnabled && extra.IsVisible && extra.IsChecked==false &&
                         Get<ListBox>("Files",dialog).Items.Count==3,"F7.4 hidden GPU diagnostic requires new consent");
                     var standard=Get<CheckBox>("Acknowledge",dialog);
+                    DpiChecks.Resize(dialog,accept?144:192,544,430,require);
+                    var decline=Get<Button>("Decline",dialog);
+                    require(decline.IsCancel && !yes.IsDefault && DpiChecks.Inside(dialog,decline) &&
+                        DpiChecks.Inside(dialog,extra) && DpiChecks.Inside(dialog,standard),
+                        "F12 scaled consent and cancel remain reachable");
                     standard.IsChecked=true;
                     require(!yes.IsEnabled,"F7.4 general consent insufficient");
                     extra.IsChecked=true;
@@ -158,6 +163,8 @@ internal static class CategoryWindowChecks
                     require(!yes.IsEnabled,"F7.4 extra consent alone insufficient");
                     standard.IsChecked=true;
                     require(yes.IsEnabled && bin.Calls.Count==0,"F7.4 separate approvals required each time");
+                    require(DpiChecks.Inside(dialog,yes),"F12 scaled confirmation reachable only after both approvals");
+                    if (!accept) save("consent192",dialog);
                     save("consent7",dialog);
                     Press(accept?"Accept":"Decline",dialog);
                 });

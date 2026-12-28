@@ -1,9 +1,10 @@
 # Run with Windows PowerShell 5.1. Only interact with the instance launched here.
-param([switch]$Drive)
+param([switch]$Drive, [string]$AppDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $workspace = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $workspace 'app\LocalSweep.exe'
+if (!$AppDirectory) { $AppDirectory = Join-Path $workspace 'app' }
+$exe = Join-Path $AppDirectory 'LocalSweep.exe'
 $sample = Join-Path $workspace ('artifacts\smoke-' + [guid]::NewGuid().ToString('N'))
 $child = Join-Path $sample ([string][char]0x6E2C + [char]0x8A66 + ' folder')
 [IO.Directory]::CreateDirectory($child) | Out-Null
@@ -70,7 +71,7 @@ public static class TestDrive {
         (Wait-Widget $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     }
     Write-Output ('Build ' + (Get-FileHash -LiteralPath $exe).Hash)
-    Write-Output ('Engine ' + (Get-FileHash -LiteralPath (Join-Path $workspace 'app\engine\analyze.exe')).Hash)
+    Write-Output ('Engine ' + (Get-FileHash -LiteralPath (Join-Path $AppDirectory 'engine\analyze.exe')).Hash)
     $target = Wait-Widget 'Target'
     $value = $target.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     if ($Drive) {

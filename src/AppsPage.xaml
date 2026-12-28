@@ -31,6 +31,7 @@
                     </StackPanel>
                 </Button>
                 <Button Name="InstalledTab" Style="{StaticResource AppTab}" Content="已安裝" Tag="active"/>
+                <Button Name="Advanced" DockPanel.Dock="Right" Content="完整解除安裝…" ToolTip="含 Windows App、傳統程式、批次預覽與殘留檢查"/>
                 <Button Name="CacheTab" Style="{StaticResource AppTab}" Content="疑似殘留"
                         ToolTip="重新讀取安裝清單，尋找已知應用程式的快取"/>
                 <TextBlock Name="CountLabel" Style="{StaticResource Caption}" Margin="6,0,8,0" TextTrimming="CharacterEllipsis"/>

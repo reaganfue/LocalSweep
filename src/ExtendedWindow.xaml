@@ -1,0 +1,76 @@
+<Window x:Class="LocalSweep.ExtendedWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="1030" Height="738" MinWidth="820" MinHeight="550" Title="進階清理"
+    WindowStartupLocation="CenterOwner" FontFamily="Segoe UI, Microsoft JhengHei UI"
+    FontSize="14" Background="#F4F7FC" Foreground="#182A46" Closing="ClosingWindow">
+    <Window.Resources><ResourceDictionary Source="Theme.xaml"/></Window.Resources>
+    <DockPanel Margin="26,20">
+        <DockPanel DockPanel.Dock="Top">
+            <Button Name="Export" DockPanel.Dock="Right" Content="匯出 JSON" Click="ExportClick" Style="{StaticResource Outline}" IsEnabled="False"/>
+            <TextBlock Text="進階清理" FontSize="24" FontWeight="Bold"/>
+        </DockPanel>
+        <Border DockPanel.Dock="Top" Margin="0,14,0,12" Style="{StaticResource Card}" Padding="16">
+            <StackPanel>
+                <DockPanel>
+                    <Button Name="Scan" DockPanel.Dock="Right" Content="掃描" Style="{StaticResource Main}" Click="ScanClick"/>
+                    <Button Name="Stop" DockPanel.Dock="Right" Content="取消作業" Margin="8,0" Click="StopClick" IsEnabled="False"/>
+                    <ComboBox Name="Mode" Width="185" DockPanel.Dock="Left" VerticalContentAlignment="Center" Padding="9,4">
+                        <ComboBoxItem Content="快取與系統垃圾"/>
+                        <ComboBoxItem Content="專案建置產物"/>
+                        <ComboBoxItem Content="舊 MSI 安裝檔"/>
+                        <ComboBoxItem Content="指定項目" IsEnabled="False"/>
+                    </ComboBox>
+                    <StackPanel Name="Flags" Orientation="Horizontal" Margin="16,0">
+                        <CheckBox Name="SystemScope" Content="含系統項目" VerticalAlignment="Center"/>
+                        <CheckBox Name="Media" Content="含遊戲媒體" VerticalAlignment="Center" Margin="14,0"/>
+                        <CheckBox Name="Shaders" Content="含顯示卡快取" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <DockPanel Name="Folders" Visibility="Collapsed" Margin="12,0,0,0">
+                        <Button Content="選資料夾" DockPanel.Dock="Right" Click="Browse" Margin="6,0,0,0"/>
+                        <ComboBox Name="Root" IsEditable="True" VerticalContentAlignment="Center" AutomationProperties.Name="專案根目錄"/>
+                    </DockPanel>
+                </DockPanel>
+                <TextBlock Name="Hint" Margin="0,10,0,0" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+            </StackPanel>
+        </Border>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <ProgressBar Name="Busy" IsIndeterminate="True" Visibility="Collapsed" Height="4"/>
+            <TextBlock Name="Notice" Margin="0,6,0,10" Foreground="#855319" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Name="Review" Content="演練並核對清單…" Click="ReviewClick" Style="{StaticResource Main}" IsEnabled="False"/>
+                <Button DockPanel.Dock="Right" Name="CloseAction" Content="關閉" IsCancel="True" Margin="0,0,10,0"/>
+                <TextBlock Name="Totals" FontWeight="SemiBold" Foreground="#174ECF" TextWrapping="Wrap"/>
+            </DockPanel>
+        </StackPanel>
+        <Border Style="{StaticResource Card}" Padding="16">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+                    <Button DockPanel.Dock="Right" Content="全部取消" Click="ClearClick" Name="Clear"/>
+                    <Button DockPanel.Dock="Right" Content="勾選可見項目" Click="SelectClick" Name="Select"/>
+                    <TextBlock DockPanel.Dock="Left" Text="篩選路徑或分類" Margin="0,0,12,0"/>
+                    <TextBox Name="Search" TextChanged="FilterChanged" VerticalContentAlignment="Center" Padding="8,4" Margin="0,0,8,0" AutomationProperties.Name="篩選路徑或分類"/>
+                </DockPanel>
+                <TextBox Name="Detail" DockPanel.Dock="Bottom" Height="72" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="#F3F7FD" Padding="10" Margin="0,9,0,0" AutomationProperties.Name="項目明細"/>
+                <ListBox Name="Results" SelectionChanged="ReadDetail" HorizontalContentAlignment="Stretch"
+                    ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling"
+                    BorderThickness="0" AutomationProperties.Name="進階掃描結果">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="3,6" ToolTip="{Binding Detail}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="160"/><ColumnDefinition/><ColumnDefinition Width="125"/></Grid.ColumnDefinitions>
+                                <CheckBox IsChecked="{Binding Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Allowed}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Path}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Category}" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Path}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="3" Text="{Binding Amount}" HorizontalAlignment="Right" Foreground="#17675E"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+    </DockPanel>
+</Window>
