@@ -1,0 +1,176 @@
+<UserControl x:Class="LocalSweep.FilesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Theme.xaml"/></ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Section" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Setter Property="Margin" Value="0,0,5,0"/>
+                <Style.Triggers>
+                    <Trigger Property="Tag" Value="active">
+                        <Setter Property="Background" Value="#E8F0FF"/>
+                        <Setter Property="Foreground" Value="#1D55D6"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="Filter" TargetType="TextBox">
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="Padding" Value="8,5"/>
+                <Setter Property="BorderBrush" Value="#C7D3E5"/>
+                <Setter Property="MinHeight" Value="34"/>
+            </Style>
+            <Style x:Key="Minimum" TargetType="TextBox" BasedOn="{StaticResource Filter}">
+                <Setter Property="Width" Value="79"/>
+                <Setter Property="Margin" Value="8,0"/>
+                <Setter Property="TextAlignment" Value="Right"/>
+                <Setter Property="ToolTip" Value="輸入 0 或正整數。1 MiB 等於 1,048,576 位元組。"/>
+            </Style>
+            <DataTemplate x:Key="FileRow">
+                <Grid Margin="8,10" ToolTip="{Binding Detail}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <TextBlock FontFamily="{StaticResource Symbols}" FontSize="18" Text="&#xE8A5;" Foreground="#5474AC" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                    <StackPanel Grid.Column="1">
+                        <DockPanel>
+                            <TextBlock Text="{Binding Amount}" DockPanel.Dock="Right" Margin="8,0,0,0" Foreground="#2052B6" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                        </DockPanel>
+                        <TextBlock Text="{Binding Path}" TextWrapping="Wrap" FontSize="13" Margin="0,3" Foreground="#324F7A"/>
+                        <TextBlock Text="{Binding Modified}" Style="{StaticResource Caption}"/>
+                    </StackPanel>
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="MapRow">
+                <Button Click="ItemClick" ToolTip="{Binding Detail}" AutomationProperties.Name="{Binding Detail}"
+                        HorizontalContentAlignment="Stretch" Padding="5,8" IsTabStop="False">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition/><ColumnDefinition Width="19"/></Grid.ColumnDefinitions>
+                        <Border Width="8" Height="26" HorizontalAlignment="Left" CornerRadius="3" Background="{Binding Color}"/>
+                        <StackPanel Grid.Column="1">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Item.Share}" Foreground="{StaticResource Muted}" Margin="4,0,0,0" FontSize="12"/>
+                                <TextBlock Text="{Binding Item.Name}" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <TextBlock Text="{Binding Info}" Style="{StaticResource Caption}" FontWeight="Normal" Margin="0,2,0,0"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="{Binding Arrow}" HorizontalAlignment="Right" FontFamily="{StaticResource Symbols}" FontSize="12"/>
+                    </Grid>
+                </Button>
+            </DataTemplate>
+            <Style x:Key="Tile" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Setter Property="Foreground" Value="White"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="BorderBrush" Value="White"/>
+                <Setter Property="BorderThickness" Value="2"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="8" ClipToBounds="True"
+                                    BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}">
+                                <ContentPresenter VerticalAlignment="Center" Margin="9,0" RecognizesAccessKey="False"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.84"/></Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="#132A4B"/></Trigger>
+                                <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.74"/></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Padding="10,8" Margin="0,0,0,12">
+            <StackPanel>
+                <DockPanel>
+                    <Button Name="ScanFiles" DockPanel.Dock="Right" Content="掃描檔案" Style="{StaticResource Main}"
+                            Click="ScanClick" ToolTip="只讀取檔案屬性。掃描會取代本頁上次結果。" ToolTipService.ShowOnDisabled="True"/>
+                    <Button Name="CancelFiles" DockPanel.Dock="Right" Content="取消作業" Style="{StaticResource Outline}"
+                            Click="CancelClick" Visibility="Collapsed" ToolTip="停止本次讀取，捨棄尚未完成的結果。"/>
+                    <Button Name="ChooseRoot" DockPanel.Dock="Right" Click="ChooseClick" Content="選擇資料夾" Margin="4,0,6,0"/>
+                    <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8B7;" Foreground="{StaticResource Muted}" FontSize="18" Margin="6,0,11,0"/>
+                    <TextBox Name="FileRoot" AutomationProperties.Name="檔案分析的本機路徑" AutomationProperties.HelpText="輸入完整路徑，按 Enter 只掃描檔案屬性。"
+                             BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" FontSize="15"
+                             ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" KeyDown="RootKey" TextChanged="RootChanged"/>
+                </DockPanel>
+                <DockPanel Margin="6,6,4,2">
+                    <ProgressBar Name="Progress" Width="62" Height="5" IsIndeterminate="True" Visibility="Collapsed"
+                                 Margin="0,0,10,0" AutomationProperties.Name="讀取中"/>
+                    <TextBlock Name="FileStatus" Style="{StaticResource Caption}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Card}" Padding="15,12">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+                    <Button Name="LargeTab" Content="大型檔案" Click="SwitchTab" Style="{StaticResource Section}" Tag="active"/>
+                    <Button Name="DupeTab" Content="重複檔案" Click="SwitchTab" Style="{StaticResource Section}"/>
+                    <Button Name="MapTab" Content="空間分布圖" Click="SwitchTab" Style="{StaticResource Section}"/>
+                    <TextBlock Text="唯讀分析" Style="{StaticResource Caption}" HorizontalAlignment="Right" Margin="0,0,5,0"/>
+                </DockPanel>
+                <Grid>
+                    <DockPanel Name="LargePane">
+                        <DockPanel DockPanel.Dock="Top">
+                            <TextBlock Text="大小至少"/>
+                            <TextBox Name="LargeMin" Text="100" Style="{StaticResource Minimum}" AutomationProperties.Name="大型檔案最小 MiB"/>
+                            <TextBlock Text="MiB" Margin="0,0,22,0"/>
+                            <TextBlock Text="搜尋路徑" Margin="0,0,9,0"/>
+                            <TextBox Name="PathQuery" Style="{StaticResource Filter}" AutomationProperties.Name="搜尋檔名或完整路徑" ToolTip="輸入檔名或路徑的一部分，清空後顯示全部符合大小的檔案。"/>
+                        </DockPanel>
+                        <TextBlock Name="LargeStatus" Style="{StaticResource Caption}" DockPanel.Dock="Top" Margin="1,10,0,6"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <ListBox Name="LargeList" ItemTemplate="{StaticResource FileRow}" AutomationProperties.Name="大型檔案，依大小遞減"/>
+                    </DockPanel>
+                    <DockPanel Name="DupePane" Visibility="Collapsed">
+                        <DockPanel DockPanel.Dock="Top">
+                            <Button Name="FindCopies" Content="讀取並比對" DockPanel.Dock="Right" Style="{StaticResource Main}"
+                                    Click="CompareClick" ToolTipService.ShowOnDisabled="True"/>
+                            <TextBlock Text="大小至少"/>
+                            <TextBox Name="DupeMin" Text="1" Style="{StaticResource Minimum}" AutomationProperties.Name="重複比對最小 MiB"/>
+                            <TextBlock Text="MiB"/>
+                        </DockPanel>
+                        <TextBlock Name="DupeNote" DockPanel.Dock="Top" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,4"
+                                   Text="按下後才讀取同大小檔案，逐位元組確認內容。大量檔案可能耗時，無法安全讀取的項目會略過。"/>
+                        <TextBlock Name="DupeStatus" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="0,5,0,7"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="0.32*" MinWidth="174"/><ColumnDefinition Width="0.68*"/></Grid.ColumnDefinitions>
+                            <ListBox Name="GroupList" SelectionChanged="GroupChanged" AutomationProperties.Name="內容相同的群組">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="9,10" ToolTip="{Binding Detail}">
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ListBox Grid.Column="1" Name="CopyList" ItemTemplate="{StaticResource FileRow}" Margin="12,0,0,0"
+                                     AutomationProperties.Name="本組所有檔案路徑"/>
+                        </Grid>
+                    </DockPanel>
+                    <DockPanel Name="MapPane" Visibility="Collapsed">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,7">
+                            <Button Name="MapBack" Content="上一層" Click="BackClick" Style="{StaticResource Outline}" Padding="12,4" MinHeight="32"
+                                    ToolTip="返回上一層。已在掃描起點時無法再往上。" ToolTipService.ShowOnDisabled="True"/>
+                            <TextBlock Name="MapTotal" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="#174ECF" Margin="10,0,3,0"/>
+                            <TextBlock Name="MapPath" TextTrimming="CharacterEllipsis" Margin="10,0,0,0"
+                                       ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                        </DockPanel>
+                        <TextBlock DockPanel.Dock="Bottom" Name="MapHint" Style="{StaticResource Caption}" Margin="2,8,0,0"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.95*"/><ColumnDefinition MinWidth="214"/></Grid.ColumnDefinitions>
+                            <Canvas Name="MapCanvas" ClipToBounds="True" SizeChanged="MapResized" UseLayoutRounding="False"
+                                    AutomationProperties.Name="依檔案大小繪製的矩形面積圖"/>
+                            <TextBlock Name="MapEmpty" Margin="14" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                            <ListBox Name="MapList" Grid.Column="1" Margin="10,0,0,0" ItemTemplate="{StaticResource MapRow}"
+                                     KeyDown="ListKey" AutomationProperties.Name="本層所有檔案與資料夾"/>
+                        </Grid>
+                    </DockPanel>
+                </Grid>
+            </DockPanel>
+        </Border>
+    </DockPanel>
+</UserControl>

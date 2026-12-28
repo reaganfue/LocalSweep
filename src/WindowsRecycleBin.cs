@@ -29,18 +29,25 @@ internal sealed class WindowsRecycleBin : IRecycleBin
         return FileIdentity.Read(path,expected)!=null;
     }
 
-    internal static bool Allowed(Candidate file)
+    internal static bool Allowed(Candidate file,RecycleReceipt? restore=null)
     {
+        if (restore!=null && (!ReferenceEquals(restore.Original,file) || restore.Consumed)) return false;
+        // Project markers or the Downloads location may change after recycling. Only the
+        // exact deep-scan item returned by the Shell can use its original recovery location.
+        bool originalDeep=restore!=null && file.Rule.DeepRoots!=null && file.Rule.Access==RuleAccess.Confirm
+            && file.Rule.Id.StartsWith("deep.",StringComparison.Ordinal);
         string path=file.Path;
         return file.Identity!=null && path.Length>3 && char.IsAsciiLetter(path[0]) && path[1]==':' && path[2]=='\\'
             && !path.AsSpan(3).Contains(':') && Path.GetFullPath(path)==path
             && !path.Split('\\').Any(s=>s.EndsWith(' ') || s.EndsWith('.'))
             && new DriveInfo(path[..3]).DriveType==DriveType.Fixed
-            && file.CanSelect && MatchesCatalog(file,RuleRoots.Current);
+            && file.CanSelect && (originalDeep || MatchesCatalog(file,RuleRoots.Current));
     }
 
     internal static bool MatchesCatalog(Candidate file, RuleRoots roots)
     {
+        if (file.Rule.Id.StartsWith("deep.",StringComparison.Ordinal))
+            return file.Rule.DeepRoots!=null && file.Rule.Access==RuleAccess.Confirm && DeepRules.Matches(file,roots);
         var targets=RuleCatalog.ForScope(file.Path,roots,default,out int errors);
         return errors==0 && Scanner.Match(new FileInfo(file.Path),targets) is { } rule &&
             rule.Access is RuleAccess.Recycle or RuleAccess.Confirm && ScanComparison.SameRule(file.Rule,rule);
@@ -54,6 +61,7 @@ internal sealed class WindowsRecycleBin : IRecycleBin
         if (item.Restore is { } receipt)
             return RestoreDestinationAvailable(file.Path,receipt,parentId) && RecycledFile(receipt.BinPath,file);
         return file.CanSelect && (file.Rule.Access!=RuleAccess.Confirm || item.Confirmed) &&
+            (file.Rule.DeepRoots==null || MatchesCatalog(file,RuleRoots.Current)) &&
             Scanner.Old(file.Created,file.Modified,DateTime.UtcNow,file.Rule.MinDays) &&
             FileIdentity.Read(file.Path,file)!=null && new UsageGuard().Check(file.Rule,file.Path)==null;
     }
@@ -73,7 +81,7 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             (string.IsNullOrEmpty(actual) ? "" : " Windows 回報位置　"+actual));
         try
         {
-            if (!Allowed(file) || Path.GetDirectoryName(file.Path) is not { } parent ||
+            if (!Allowed(file,item.Restore) || Path.GetDirectoryName(file.Path) is not { } parent ||
                 FileIdentity.Read(parent,directory:true) is not { } parentId)
                 return new(Outcome.Skipped,"限本機固定磁碟、內建規則及可確認身分的檔案。");
             if (!CheckPath(item,parent,parentId))
@@ -116,7 +124,7 @@ internal sealed class WindowsRecycleBin : IRecycleBin
                     FileIdentity.Read(parent,directory:true)==parentId && Absent(original.BinPath)
                     ? new(Outcome.Restored,"已核對原路徑、檔案身分、大小及時間。") : Unknown();
             if (sink.ItemId==null || !Absent(file.Path) || !RecycledFile(actual,file)) return Unknown();
-            return new(Outcome.Recycled,"已確認 Windows 回收項目。",new(sink.ItemId,actual,parentId));
+            return new(Outcome.Recycled,"已確認 Windows 回收項目。",new(sink.ItemId,actual,parentId) {Original=file});
         }
         catch (Exception ex)
         {

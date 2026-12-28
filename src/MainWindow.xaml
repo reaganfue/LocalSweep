@@ -29,7 +29,7 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v0.7" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Text="LocalSweep   v0.10" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Name="Navigation">
                     <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
@@ -42,6 +42,20 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D2;" FontSize="18" Width="32"/>
                             <TextBlock Text="空間分析"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavFiles" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="檔案分析"
+                            ToolTip="以面積圖探索占用，找出大型與相同內容的檔案">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8A9;" FontSize="18" Width="32"/>
+                            <TextBlock Text="檔案分析"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavApps" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="應用程式"
+                            ToolTip="檢視已安裝程式、解除安裝或尋找疑似殘留的快取">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE71D;" FontSize="18" Width="32"/>
+                            <TextBlock Text="應用程式"/>
                         </StackPanel>
                     </Button>
                     <Button Name="NavPreview" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理預覽">
@@ -82,6 +96,9 @@
                         <TextBlock Text="清理前須確認" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
                 </Border>
+                <CheckBox Name="DeepMode" DockPanel.Dock="Right" Content="深層掃描" VerticalAlignment="Center"
+                          VerticalContentAlignment="Center" Padding="6,0" Margin="14,0,12,0" FontWeight="SemiBold"
+                          ToolTip="下次按掃描時，額外檢查專案建置快取與下載資料夾的舊安裝檔。重新掃描並比較會沿用原模式。"/>
                 <StackPanel>
                     <TextBlock Name="Heading" Text="磁碟概覽" FontSize="27" FontWeight="Bold"/>
                     <TextBlock Name="Subtitle" Text="選擇要分析的磁碟或資料夾，查看空間占用情形。" Style="{StaticResource Caption}" Margin="0,5,8,0" TextTrimming="CharacterEllipsis"/>
@@ -584,6 +601,8 @@
                     </DockPanel>
                 </Border>
             </Grid>
+            <local:AppsPage x:Name="AppsView" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
+            <local:FilesPage x:Name="FilesView" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
             <local:SimulationPage x:Name="Simulation" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
             <local:HistoryPage x:Name="History" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
             <Border Name="BusyPanel" Grid.Row="3" Style="{StaticResource Card}" Visibility="Collapsed">

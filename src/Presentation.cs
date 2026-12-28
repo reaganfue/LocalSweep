@@ -68,12 +68,14 @@ public sealed partial class ReviewModel
     public string SelectedCount => $"已勾選 {selected.Count:N0} 個檔案  ·  所有分類共 {Rows.Length:N0} 個候選";
     public long Total { get; private set; }
     public int Hidden => snapshot.Length - Rows.Length;
+    internal bool DeepScan { get; private set; }
     public string[] ExcludedPaths => exclusions.Entries;
     private bool batching;
 
     public void Reset(Preview? result)
     {
         selected = new();
+        DeepScan=result?.Deep==true;
         snapshot = result?.Items ?? [];
         Rebuild();
     }

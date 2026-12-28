@@ -31,6 +31,7 @@ internal sealed record ExecutionReport(string Root, CleanupPolicy Policy, bool R
 {
     public string Label => $"{Finished.ToLocalTime():MM/dd HH:mm:ss}　{(Restoring?"復原":"回收")} · {Policy.Name}　{Rows.Length:N0} 個";
     public string? RescanNote { get; set; }
+    internal bool DeepScan { get; init; }
     internal int Count(Outcome state) => Rows.Count(r=>r.Result.State==state);
     internal long Amount => Rows.Where(r=>r.Result.State is Outcome.Recycled or Outcome.Restored).Sum(r=>r.Item.File.Size);
     internal long? Difference => After-Before;
@@ -41,6 +42,7 @@ internal sealed class CleanupExecution
 {
     internal string Root { get; }
     internal CleanupPolicy Policy { get; }
+    internal bool DeepScan { get; private init; }
     internal bool Restoring => Items[0].Restore!=null;
     internal IReadOnlyList<WorkItem> Items { get; }
     internal int Sensitive { get; }
@@ -70,14 +72,14 @@ internal sealed class CleanupExecution
         var items=plan.Rows.Where(row=>row.SkipReason(selected.Policy,selected.Cutoff)==null)
             .Select(row=>new WorkItem(row.File,ImpactNote:row.ImpactLabel+"　·　"+row.Explanation)).ToArray();
         return items.Length==0 ? null : new(root,selected.Policy,items,model.CopyExclusions(),selected.WarningCount,
-            ()=>model.LastSimulation==plan && model.SimulationRoot==root);
+            ()=>model.LastSimulation==plan && model.SimulationRoot==root) { DeepScan=model.DeepScan };
     }
 
     internal static CleanupExecution? Restore(ExecutionReport report,ExecutionRow? only=null)
     {
         var files=report.Rows.Where(row=>row.CanRestore && (only==null || ReferenceEquals(row,only)))
             .Select(row=>row.Item with {Restore=row.Result.Receipt}).ToArray();
-        return files.Length==0 ? null : new(report.Root,report.Policy,files,new Exclusions(),0);
+        return files.Length==0 ? null : new(report.Root,report.Policy,files,new Exclusions(),0) { DeepScan=report.DeepScan };
     }
 
     // One apartment per batch. A running Shell operation must settle before the next request.
@@ -86,9 +88,9 @@ internal sealed class CleanupExecution
         if (Interlocked.Exchange(ref started,1)!=0) throw new InvalidOperationException("這份確認清單已使用。");
         if (stillCurrent?.Invoke()==false || (ExtraCount>0 && !confirmed))
         {
-            string reason=ExtraCount>0 && !confirmed ? "尚未確認著色器快取的重建影響。" : "清單已變更，請重新演練。";
+            string reason=ExtraCount>0 && !confirmed ? "尚未確認本批項目的額外影響。" : "清單已變更，請重新演練。";
             var rows=Items.Select(i=>new ExecutionRow(i,new(Outcome.NotStarted,reason))).ToArray();
-            return Task.FromResult(new ExecutionReport(Root,Policy,Restoring,rows,DateTime.UtcNow,null,null,false));
+            return Task.FromResult(new ExecutionReport(Root,Policy,Restoring,rows,DateTime.UtcNow,null,null,false) { DeepScan=DeepScan });
         }
         var completion=new TaskCompletionSource<ExecutionReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread=new Thread(()=>
@@ -139,7 +141,7 @@ internal sealed class CleanupExecution
             canceled|=result.State==Outcome.NotStarted && token.IsCancellationRequested;
             progress?.Report(i+1);
         }
-        return new(Root,Policy,Restoring,results,DateTime.UtcNow,before,ReadSpace(),canceled);
+        return new(Root,Policy,Restoring,results,DateTime.UtcNow,before,ReadSpace(),canceled) { DeepScan=DeepScan };
     }
 
     private BinResult Apply(IRecycleBin bin, WorkItem item, CancellationToken token)

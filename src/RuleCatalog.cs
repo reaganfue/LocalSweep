@@ -5,10 +5,11 @@ namespace LocalSweep;
 // The production adapter always supplies Windows' known folders. Tests use private roots.
 internal sealed record RuleRoots(string Local,string Roaming,string Profile,string Windows,string ProgramData)
 {
+    internal Func<string?> DownloadsPath { get; init; } = ()=>Path.Combine(Profile,"Downloads");
     public static RuleRoots Current => new(
         Folder(Environment.SpecialFolder.LocalApplicationData),Folder(Environment.SpecialFolder.ApplicationData),
         Folder(Environment.SpecialFolder.UserProfile),Folder(Environment.SpecialFolder.Windows),
-        Folder(Environment.SpecialFolder.CommonApplicationData));
+        Folder(Environment.SpecialFolder.CommonApplicationData)) { DownloadsPath=DeepRules.Downloads };
 
     private static string Folder(Environment.SpecialFolder folder) =>
         Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
@@ -16,6 +17,8 @@ internal sealed record RuleRoots(string Local,string Roaming,string Profile,stri
 
 internal static class RuleCatalog
 {
+    internal const string BunCache = @".bun\install\cache";
+
     internal static Rule[] ForScope(string scope,RuleRoots roots,CancellationToken token,out int errors)
     {
         token.ThrowIfCancellationRequested();
@@ -149,7 +152,7 @@ internal static class RuleCatalog
         Store(roots.Local,@"pip\Cache\http","pip.http.legacy","pip 舊版 HTTP 快取");
         Store(roots.Local,@"NuGet\plugins-cache","nuget.plugins","NuGet 外掛快取");
         Store(roots.Profile,@".cargo\registry\cache","cargo.cache","Cargo 套件快取");
-        Store(roots.Profile,@".bun\install\cache","bun.cache","Bun 套件快取");
+        Store(roots.Profile,BunCache,"bun.cache","Bun 套件快取");
 
         void Windows(string folder,string relative,string id,string label,string reason,
             string[]? extensions=null,string? prefix=null,int days=7,bool topOnly=false)

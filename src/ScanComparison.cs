@@ -78,7 +78,7 @@ public sealed class ScanComparison
         Next=next;
         Changes=changes;
         BeforeBytes=previous.Visible.Sum(f=>f.Size);
-        CanApply=next.ReadErrors==0;
+        CanApply=next.ReadErrors==0 && previous.Source.Deep==next.Deep;
         foreach (var row in changes)
         {
             if (row.After is { } file) { AfterCount++; AfterBytes+=file.Size; }
@@ -192,6 +192,7 @@ public sealed partial class ReviewModel
         var previous=prepared.Report.Previous;
         if (previous.Root!=scope || previous.Selection!=CurrentReview || previous.Source.Items!=snapshot) return false;
         snapshot=prepared.Report.Next.Items;
+        DeepScan=prepared.Report.Next.Deep;
         selected=prepared.Selected;
         Rebuild();
         return true;

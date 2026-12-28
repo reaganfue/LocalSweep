@@ -92,6 +92,19 @@ internal static class WindowChecks
             {
                 try
                 {
+                    var missing=new List<string>();
+                    foreach(var name in new[]{"DeepMode","NavApps","NavFiles"})
+                        if (window.FindName(name) is not FrameworkElement { IsVisible:true }) missing.Add(name);
+                    Require(missing.Count==0,"D8 A9 L10 visible entries"+
+                        (missing.Count>0 ? ", missing "+string.Join(",",missing) : ""));
+                    if (Environment.GetCommandLineArgs().Contains("--features-only"))
+                    {
+                        await DeepWindowChecks.Run(Require,Click,Save);
+                        await FilesWindowChecks.Run(Require,Click,Save);
+                        await AppsChecks.Window(Require,Click,Save);
+                        ok=true;
+                        return;
+                    }
                     if (Environment.GetCommandLineArgs().Contains("--rules-only"))
                     {
                         await CategoryWindowChecks.Run(Require,Click,Save);
@@ -508,6 +521,9 @@ internal static class WindowChecks
                     await SimulationWindowChecks.Run(Require,Click,Save);
                     await CleanupWindowChecks.Run(Require,Click,Save);
                     await CategoryWindowChecks.Run(Require,Click,Save);
+                    await DeepWindowChecks.Run(Require,Click,Save);
+                    await FilesWindowChecks.Run(Require,Click,Save);
+                    await AppsChecks.Window(Require,Click,Save);
                     ok=true;
                 }
                 catch (Exception e) { Console.WriteLine("UI failure: " + e); }
