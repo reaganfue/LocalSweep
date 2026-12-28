@@ -84,6 +84,9 @@ internal static partial class ProjectRules
         return false;
     }
 
+    internal static bool UpdateIdle(string root) => ProcessPaths() is { Length:>0 } paths &&
+        !NamesPath(paths,root) && !paths.Any(p=>p.EndsWith(@"\NVIDIA App.exe",Ignore));
+
     private static bool Exists(string path)
     {
         try { File.GetAttributes(path); return true; }

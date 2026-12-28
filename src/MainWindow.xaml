@@ -29,82 +29,57 @@
                         <Ellipse Fill="#0AA782" Width="8" Height="8" Margin="0,0,9,0"/>
                         <TextBlock Text="僅在本機執行" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
-                    <TextBlock Text="LocalSweep   v1.0.0" ToolTip="掃描與演練只讀取檔案。清理與復原都會再次要求確認。" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
+                    <TextBlock Name="VersionLabel" ToolTip="掃描與演練只讀取檔案。清理與復原都會再次要求確認。" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="12"/>
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                 <StackPanel Name="Navigation">
-                    <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="磁碟概覽">
+                    <Button Name="NavHome" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="首頁總覽"
+                            ToolTip="選擇掃描範圍，查看系統健康與磁碟餘量">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE80F;" FontSize="18" Width="32"/>
-                            <TextBlock Text="磁碟概覽"/>
+                            <TextBlock Text="首頁總覽"/>
                         </StackPanel>
                     </Button>
-                    <Button Name="NavAnalysis" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="空間分析">
+                    <Button Name="NavPreview" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="智慧清理"
+                            ToolTip="先勾選候選檔案，再核對、演練及確認回收">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D5;" FontSize="18" Width="32"/>
+                            <TextBlock Text="智慧清理"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="NavFiles" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="空間分析"
+                            ToolTip="查看空間地圖、大型檔案及重複檔案">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D2;" FontSize="18" Width="32"/>
                             <TextBlock Text="空間分析"/>
                         </StackPanel>
                     </Button>
-                    <Button Name="NavFiles" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="檔案分析"
-                            ToolTip="以面積圖探索占用，找出大型與相同內容的檔案">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8A9;" FontSize="18" Width="32"/>
-                            <TextBlock Text="檔案分析"/>
-                        </StackPanel>
-                    </Button>
                     <Button Name="NavApps" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="應用程式"
-                            ToolTip="檢視已安裝程式、解除安裝或尋找疑似殘留的快取">
+                            ToolTip="檢查已安裝程式及疑似殘留的快取">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE71D;" FontSize="18" Width="32"/>
                             <TextBlock Text="應用程式"/>
                         </StackPanel>
                     </Button>
-                    <Button Name="NavPreview" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理預覽">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D5;" FontSize="18" Width="32"/>
-                            <TextBlock Text="清理預覽"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Name="NavReview" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理複核">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D9;" FontSize="18" Width="32"/>
-                            <TextBlock Text="清理複核"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Name="NavSimulation" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理試算">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8EF;" FontSize="18" Width="32"/>
-                            <TextBlock Text="清理試算"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Name="NavHistory" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="清理紀錄">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE81C;" FontSize="18" Width="32"/>
-                            <TextBlock Text="清理紀錄"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Name="NavExtended" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="進階清理">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE8B7;" FontSize="18" Width="32"/>
-                            <TextBlock Text="進階清理"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Name="NavMaintenance" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="系統維護">
+                    <Button Name="NavMaintenance" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="系統維護"
+                            ToolTip="檢視維護操作與權限需求">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE90F;" FontSize="18" Width="32"/>
                             <TextBlock Text="系統維護"/>
                         </StackPanel>
                     </Button>
-                    <Button Name="NavStatus" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="即時監控">
+                    <Button Name="NavStatus" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="即時監控"
+                            ToolTip="查看系統資源與程序">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE9D9;" FontSize="18" Width="32"/>
                             <TextBlock Text="即時監控"/>
                         </StackPanel>
                     </Button>
-                    <Button Name="NavArchive" Click="ToolClick" Style="{StaticResource Nav}" AutomationProperties.Name="設定與紀錄">
+                    <Button Name="NavHistory" Click="Navigate" Style="{StaticResource Nav}" AutomationProperties.Name="紀錄與設定"
+                            ToolTip="檢視結果與復原憑據，管理設定與紀錄">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE713;" FontSize="18" Width="32"/>
-                            <TextBlock Text="設定與紀錄"/>
+                            <TextBlock Text="紀錄與設定"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -115,22 +90,41 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/>
             </Grid.RowDefinitions>
-            <DockPanel Margin="0,0,0,18">
-                <Border DockPanel.Dock="Right" Background="#E2F6EF" Padding="12,7" CornerRadius="16" VerticalAlignment="Center" ToolTip="掃描與演練唯讀。移至資源回收筒或復原前會另行確認。">
+            <DockPanel Margin="0,0,0,13">
+                <StackPanel Name="SettingsLinks" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Name="EditExclusions" Content="排除清單" Click="ManageClick" Margin="0,0,8,0" Style="{StaticResource Outline}"/>
+                    <Button Name="NavArchive" Content="偏好與歷史紀錄…" Click="ToolClick" Style="{StaticResource Main}"/>
+                </StackPanel>
+                <Border Name="Safety" DockPanel.Dock="Right" Background="#E2F6EF" Padding="12,7" CornerRadius="16" VerticalAlignment="Center" ToolTip="掃描與演練唯讀。移至資源回收筒或復原前會另行確認。">
                     <StackPanel Orientation="Horizontal" TextElement.Foreground="#087861">
                         <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xEA18;" FontSize="16" Margin="0,0,6,0"/>
                         <TextBlock Text="清理前須確認" FontWeight="SemiBold" FontSize="13"/>
                     </StackPanel>
                 </Border>
+                <Button DockPanel.Dock="Right" Name="NavAnalysis" Content="掃描摘要" Click="Navigate" Margin="0,0,9,0" Style="{StaticResource Outline}" VerticalAlignment="Center" ToolTip="回到主掃描範圍，按資料夾查看已掃描容量。"/>
                 <CheckBox Name="DeepMode" DockPanel.Dock="Right" Content="深層掃描" VerticalAlignment="Center"
                           VerticalContentAlignment="Center" Padding="6,0" Margin="14,0,12,0" FontWeight="SemiBold"
                           ToolTip="下次按掃描時，額外檢查專案建置快取與下載資料夾的舊安裝檔。重新掃描並比較會沿用原模式。"/>
                 <StackPanel>
-                    <TextBlock Name="Heading" Text="磁碟概覽" FontSize="27" FontWeight="Bold"/>
+                    <TextBlock Name="Heading" Text="首頁總覽" FontSize="27" FontWeight="Bold"/>
                     <TextBlock Name="Subtitle" Text="選擇要分析的磁碟或資料夾，查看空間占用情形。" Style="{StaticResource Caption}" Margin="0,5,8,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </DockPanel>
-            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="7" Margin="0,0,0,16" Name="Toolbar">
+            <StackPanel Grid.Row="1">
+            <DockPanel Name="Workflow" Margin="0,0,0,9">
+                <StackPanel Name="ExtraTools" Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button Name="NavExtended" Click="ToolClick" Content="進階清理" Padding="10,5" ToolTip="另開進階清理，核對各類快取及選用項目。"/>
+                    <Button Name="ProjectTool" Click="ToolClick" Content="專案" Padding="10,5" ToolTip="選擇專案資料夾，核對可重建的產物。"/>
+                    <Button Name="InstallerTool" Click="ToolClick" Content="安裝包" Padding="10,5" ToolTip="檢查舊安裝檔與可能的用途。"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Button Name="StepPreview" Click="Navigate" Content="1　清理預覽" Style="{StaticResource Step}"/>
+                    <Button Name="NavReview" Click="Navigate" Content="2　核對" Style="{StaticResource Step}"/>
+                    <Button Name="NavSimulation" Click="Navigate" Content="3　演練與確認" Style="{StaticResource Step}"/>
+                    <Button Name="StepResults" Click="Navigate" Content="4　執行結果" Style="{StaticResource Step}"/>
+                </StackPanel>
+            </DockPanel>
+            <Border Style="{StaticResource Card}" Padding="7" Margin="0,0,0,12" Name="Toolbar">
                 <DockPanel>
                     <Button Name="StartScan" DockPanel.Dock="Right" Style="{StaticResource Main}" Click="ScanClick" Padding="18,9" AutomationProperties.Name="開始掃描">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE721;" FontSize="16" Margin="0,0,8,0"/><TextBlock Name="ScanLabel" Text="開始掃描"/></StackPanel>
@@ -145,11 +139,12 @@
                     <TextBox Name="Target" AutomationProperties.Name="掃描路徑" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" FontSize="15" KeyDown="PathKey" TextChanged="TargetChanged" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" AutomationProperties.HelpText="可直接輸入本機資料夾路徑，再按 Enter"/>
                 </DockPanel>
             </Border>
+            </StackPanel>
             <Border Name="Notice" Visibility="Collapsed" Grid.Row="2" CornerRadius="9" Background="#FFF1D9" Padding="14,10" Margin="0,0,0,14">
                 <TextBlock Name="NoticeText" Foreground="#89511D" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             </Border>
             <Grid Grid.Row="3" Name="Home">
-                <Grid.RowDefinitions><RowDefinition Height="*" MaxHeight="235" MinHeight="162"/><RowDefinition Height="Auto"/><RowDefinition Height="1.16*"/></Grid.RowDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="1.15*" MaxHeight="235" MinHeight="192"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Border CornerRadius="18">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.4">
@@ -180,11 +175,15 @@
                                     <TextBlock FontFamily="{StaticResource Symbols}" FontSize="20" Text="&#xEDA2;" Margin="0,0,10,0"/>
                                     <TextBlock Name="DriveName" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,6,0,10">
-                                    <TextBlock Name="Free" FontWeight="Bold" FontSize="38"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,3">
+                                    <TextBlock Name="Free" FontWeight="Bold" FontSize="35"/>
                                     <TextBlock Text="可用" Margin="12,0,0,7" VerticalAlignment="Bottom" FontSize="15" Foreground="#D3E2FF"/>
                                 </StackPanel>
                                 <TextBlock Name="DriveSummary" FontSize="14" Foreground="#E5EFFF"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button Name="QuickScan" Content="快速掃描" Click="DashboardScan" Foreground="#164CBC" Background="White" Padding="19,7"/>
+                                    <Button Name="FullScan" Content="完整掃描" Click="DashboardScan" Foreground="White" BorderBrush="#99FFFFFF" Margin="9,0,0,0" Padding="19,7"/>
+                                </StackPanel>
                             </StackPanel>
                             <Viewbox Grid.Column="1" Stretch="Uniform" Margin="0,6" MaxHeight="173">
                                 <Grid Width="174" Height="174">
@@ -199,12 +198,31 @@
                         </Grid>
                     </Grid>
                 </Border>
-                <DockPanel Grid.Row="1" Margin="1,21,0,11">
+                <StackPanel Grid.Row="1">
+                    <Border Style="{StaticResource Card}" Padding="15,10" Margin="0,11,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="0.7*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="系統健康" Style="{StaticResource Caption}"/>
+                                <TextBlock Name="Health" FontWeight="SemiBold" Margin="0,3,0,0" Foreground="#146552" Text="等待量測" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="12,0">
+                                <TextBlock Text="本次最近掃描" Style="{StaticResource Caption}"/>
+                                <TextBlock Name="RecentResult" FontWeight="SemiBold" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                <TextBlock Text="本次最近操作" Style="{StaticResource Caption}"/>
+                                <TextBlock Name="RecentAction" Text="尚未執行" FontWeight="SemiBold" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                <DockPanel Margin="1,10,0,6">
                     <Button DockPanel.Dock="Right" Click="RefreshDrives" Foreground="{StaticResource Blue}" Padding="8,4" MinHeight="28" ToolTip="更新磁碟容量">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE72C;" Margin="0,0,7,0"/><TextBlock Text="重新整理" FontSize="13"/></StackPanel>
                     </Button>
                     <TextBlock Text="本機磁碟" Style="{StaticResource Headline}"/>
                 </DockPanel>
+                </StackPanel>
                 <Border Grid.Row="2" Style="{StaticResource Card}" Padding="6,5">
                     <ListBox Name="Drives" SelectionChanged="DriveSelected" AutomationProperties.Name="本機磁碟">
                         <ListBox.ItemTemplate>
@@ -423,7 +441,7 @@
                         <DockPanel Grid.Column="1" Margin="10,7,10,6">
                             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                                 <Button Name="ManageExclusions" DockPanel.Dock="Right" Content="排除清單" Click="ManageClick" Padding="11,5"
-                                        Style="{StaticResource Outline}" ToolTip="管理本次排除，關閉程式即清空"/>
+                                        Style="{StaticResource Outline}" ToolTip="管理本次排除，並核對已儲存的快照。"/>
                                 <Button Name="SelectVisible" Content="勾選目前清單" Click="ToggleAll" Foreground="{StaticResource Blue}" Padding="9,5" ToolTipService.ShowOnDisabled="True"/>
                                 <Button Name="ClearSelected" Content="取消全部勾選" Click="ToggleAll" Padding="9,5" ToolTipService.ShowOnDisabled="True"
                                         ToolTip="取消所有分類的勾選，包含篩選後隱藏的檔案。"/>
@@ -630,7 +648,7 @@
             </Grid>
             <local:AppsPage x:Name="AppsView" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
             <local:FilesPage x:Name="FilesView" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
-            <local:SimulationPage x:Name="Simulation" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
+            <local:SimulationPage x:Name="Simulation" Grid.Row="3" Visibility="Collapsed"/>
             <local:HistoryPage x:Name="History" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed"/>
             <Border Name="BusyPanel" Grid.Row="3" Style="{StaticResource Card}" Visibility="Collapsed">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420">

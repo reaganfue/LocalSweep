@@ -8,6 +8,24 @@ public partial class MainWindow
 {
     private bool executing;
 
+    private async void MeasureAgain(object sender,RoutedEventArgs e)
+    {
+        if (!Available || current!=Page.History || recycleBin==null || !History.Remeasure.IsEnabled ||
+            History.Current is not {} report) return;
+        History.Remeasure.IsEnabled=false;
+        History.Remeasure.Content="量測中…";
+        try
+        {
+            long? after=await Task.Run(()=>DriveReading.Read(recycleBin,report.Root));
+            History.Measured(report,report.Space with {After=after,AfterUtc=DateTime.UtcNow});
+        }
+        finally
+        {
+            History.Remeasure.IsEnabled=true;
+            History.Remeasure.Content="再量一次";
+        }
+    }
+
     private async void ConfirmCleanup(object sender,RoutedEventArgs e)
     {
         if (archive.Warning!=null) { MessageBox.Show(this,archive.Warning,"無法清理");return; }
@@ -15,7 +33,14 @@ public partial class MainWindow
             chosenRoot==null || review.LastSimulation is not { } plan) return;
         int index=Simulation.StrategyIndex;
         var order=CleanupExecution.Prepare(review,chosenRoot,plan,index);
-        if (order==null || new ConfirmWindow(order){Owner=this}.ShowDialog()!=true) return;
+        if (order==null) return;
+        var excluded=CleanupExclusions(review,FilesView.DuplicatePaths,null);
+        if (order.Items.Any(item=>excluded.Matches(item.File.Path)))
+        {
+            MessageBox.Show(this,"清單包含已排除或比對過的重複檔案。請取消勾選這些項目並重新演練。重複檔須在空間分析中指定保留檔後個別核對。","清單需要重新核對");
+            return;
+        }
+        if (new ConfirmWindow(order){Owner=this}.ShowDialog()!=true) return;
         if (active!=null || current!=Page.Simulation || chosenRoot!=order.Root || plan!=review.LastSimulation ||
             index!=Simulation.StrategyIndex || !IsVisible) return;
         await Execute(order,recycleBin);
@@ -78,6 +103,7 @@ public partial class MainWindow
             DeepMode.IsChecked=order.DeepScan;
             Target.CaretIndex=Target.Text.Length;
             var pending=order.RunAsync(bin,progress,linked.Token);
+            FilesView.InvalidateResults();
             ResetResults();
             var report=await pending;
             report.RescanNote="舊掃描已失效，請重新掃描。";

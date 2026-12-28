@@ -4,7 +4,9 @@ namespace LocalSweep;
 
 public sealed partial class Scanner
 {
-    internal const FileAttributes Skip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System;
+    // Windows cloud providers may set either recall flag without setting Offline.
+    internal const FileAttributes Skip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System |
+        (FileAttributes)(0x00040000|0x00400000);
 
     public static bool Old(DateTime created, DateTime modified, DateTime now, int days=7)
     {
@@ -96,15 +98,16 @@ public sealed partial class Scanner
 
     internal static bool AllowedAncestors(string directory, Rule rule)
     {
+        if (ProtectedPaths.NoRead(directory) || ProtectedPaths.InventoryOnly(directory)) return false;
         // Inspect from the drive down. A drive root may itself be marked System.
         var chain = new Stack<DirectoryInfo>();
         for (DirectoryInfo? d = new(directory); d != null; d = d.Parent) chain.Push(d);
         foreach (var folder in chain)
         {
-            var mask = Within(folder.FullName,rule.Root) ? Skip : FileAttributes.ReparsePoint;
+            var mask = Within(folder.FullName,rule.Root) ? Skip : Skip & ~FileAttributes.System;
             if ((File.GetAttributes(folder.FullName) & mask) != 0) return false;
         }
-        return true;
+        return !ProtectedPaths.SyncFolder(directory);
     }
 
     private Preview FindCandidates(string scope, Rule[] targets, CancellationToken token,int errors=0)
@@ -139,7 +142,8 @@ public sealed partial class Scanner
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    if ((File.GetAttributes(dir.FullName) & Skip) != 0) { skipped++; continue; }
+                    if ((File.GetAttributes(dir.FullName) & Skip) != 0 || ProtectedPaths.SyncFolder(dir.FullName) ||
+                        ProtectedPaths.InventoryOnly(dir.FullName)) { skipped++; continue; }
                     foreach (var entry in ReadDirectory(dir))
                     {
                         token.ThrowIfCancellationRequested();

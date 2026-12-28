@@ -8,9 +8,12 @@ namespace LocalSweep;
 public partial class ExclusionsWindow : Window
 {
     private readonly ReviewModel review;
+    private readonly LocalArchive archive;
 
-    public ExclusionsWindow(ReviewModel review)
+    public ExclusionsWindow(ReviewModel review) : this(review,new LocalArchive()) { }
+    internal ExclusionsWindow(ReviewModel review,LocalArchive archive)
     {
+        this.archive=archive;
         this.review = review;
         InitializeComponent();
         Viewport.Fit(this);
@@ -19,6 +22,10 @@ public partial class ExclusionsWindow : Window
 
     private void Refresh(string message)
     {
+        var difference=archive.Compare(review.ExcludedPaths);
+        Snapshot.Text=difference.Description;
+        Changes.Visibility=difference.Dirty ? Visibility.Visible : Visibility.Collapsed;
+        Differences.Text=difference.Details;
         Entries.ItemsSource = review.ExcludedPaths;
         Empty.Visibility = Entries.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RestorePath.IsEnabled = false;

@@ -18,7 +18,7 @@ public partial class ConfirmWindow : Window
         Files.ItemsSource=request.Items;
         Warning.Text=undo ? "已存在同名檔案或原資料夾已變更時會略過。復原會清除目前勾選並切回原掃描範圍。取消只會停止後續操作。" :
             (request.Sensitive>0 ? $"含 {request.Sensitive:N0} 個建議保留的診斷檔。 " : "")+
-            "這次會實際移動檔案，不一定增加可用空間。若 Windows 詢問是否永久刪除，請按取消。取消不會復原已回收的檔案。";
+            "移至回收筒仍可能占用空間。若 Windows 詢問永久刪除，請取消。取消不會復原已移動檔案。關閉程式後復原憑據失效，只能自行檢查資源回收筒。";
         Acknowledge.Content=undo ? "我已核對清單，同意將上述檔案復原至原位置。" : "我已核對清單，同意將上述檔案移至資源回收筒。";
         Accept.Content=undo ? "復原檔案" : "移至資源回收筒";
         if (request.ExtraCount>0)

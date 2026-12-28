@@ -19,6 +19,16 @@ internal static class WindowChecks
     }
     internal static bool Run(string folder, Scanner scanner, string root, string cache)
     {
+        var id=Environment.GetEnvironmentVariable("LOCALSWEEP_SHOT_ID");
+        string output="artifacts";
+        if (!string.IsNullOrEmpty(id))
+        {
+            if (id.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
+                throw new InvalidDataException("Invalid LOCALSWEEP_SHOT_ID.");
+            output=Path.Combine(output,id);
+            if ((Directory.CreateDirectory(output).Attributes & FileAttributes.ReparsePoint)!=0)
+                throw new InvalidDataException("Screenshot folder cannot be a link.");
+        }
         bool ok = false;
         var thread = new Thread(() =>
         {
@@ -49,7 +59,7 @@ internal static class WindowChecks
                 image.Render(target);
                 var png = new PngBitmapEncoder();
                 png.Frames.Add(BitmapFrame.Create(image));
-                using var f = File.Create(Path.Combine("artifacts", name+".png"));
+                using var f = File.Create(Path.Combine(output, name+".png"));
                 png.Save(f);
             }
             void Dialog(Button opener, Action<Window> inspect)
@@ -117,6 +127,12 @@ internal static class WindowChecks
                     if (Environment.GetCommandLineArgs().Contains("--execution-only"))
                     {
                         await CleanupWindowChecks.Run(Require,Click,Save);
+                        ok=true;
+                        return;
+                    }
+                    await WorkspaceChecks.Run(window,scanner,cache,Require,Click,Save);
+                    if (Environment.GetCommandLineArgs().Contains("--workspace-only"))
+                    {
                         ok=true;
                         return;
                     }

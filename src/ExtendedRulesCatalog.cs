@@ -14,7 +14,7 @@ internal static partial class ExtendedRules
     private static readonly string[] Dawn=[..Chromium,"DawnGraphiteCache","DawnWebGPUCache"];
     private static readonly string[] Shader=["ShaderCache","GrShaderCache","GraphiteDawnCache"];
 
-    private static Rule[] Catalog(RuleRoots roots,bool system,bool media,CancellationToken token)
+    private static Rule[] Catalog(RuleRoots roots,bool system,bool media,CancellationToken token,ExtendedOptions options)
     {
         string local=roots.Local, roaming=roots.Roaming, profile=roots.Profile, data=roots.ProgramData;
         string Win(string path)=>Path.Combine(roots.Windows,path);
@@ -72,10 +72,33 @@ internal static partial class ExtendedRules
         Add(roaming,"使用者","使用者記錄",extensions:[".log"],top:true,reason:LogReason);
         Add(L("Temp"),"使用者","安裝記錄","msiexec",[".log"],prefix:"MSI",reason:LogReason,days:30);
         Add(L("SquirrelTemp"),"使用者","Squirrel 安裝暫存",held:true);
-        foreach (var updater in Subfolders(local,"*-updater"))
-            if (Path.GetFileName(updater).Length>8 &&
-                (File.Exists(Path.Combine(updater,"installer.exe")) || Folder(Path.Combine(updater,"pending"))))
-                Add(updater,"使用者","Electron 更新暫存",held:true);
+        if (options.Electron)
+        {
+            foreach (var updater in Subfolders(local,"*-updater"))
+            {
+                string app=Path.GetFileName(updater)[..^8];
+                if (app.Length==0) continue;
+                if (File.Exists(Path.Combine(updater,"installer.exe")))
+                    Add(updater,"使用者","Electron 已下載安裝檔",app+"|electron|Update",[".exe"],top:true,
+                        reason:"只回收已安裝版本的更新快取。下次更新可能須下載完整安裝檔。",id:"extra.electron",days:30);
+                else if (Folder(Path.Combine(updater,"pending")))
+                    Add(updater,"使用者","Electron 等待更新",held:true);
+            }
+        }
+        if (options.AI)
+            foreach (string editor in new[]{"Cursor","Windsurf","Kiro","CodeBuddy"})
+            foreach (string build in Subfolders(R(editor+@"\CachedData")))
+            {
+                string revision=Path.GetFileName(build);
+                if (revision.Length==40 && revision.All(char.IsAsciiHexDigit))
+                    Add(build,"AI 開發工具",editor+" 編譯快取",editor,[".code"],top:true,id:"extra.ai",
+                        reason:"此版本的程式碼快取可離線重建，下次啟動可能較慢。");
+            }
+        if (options.Packages)
+            foreach (var name in new[]{".conda","anaconda3","miniconda3"})
+                Add(P(name+@"\pkgs"),Dev,"Conda 套件封存","conda|mamba|micromamba|python|pythonw",
+                    [".conda",".bz2"],top:true,reason:"套件封存可能供離線安裝，下次使用須下載。保留已解壓的套件。",
+                    days:30,id:"extra.conda");
         foreach (string leaf in new[]{@"Microsoft\DirectX Shader Cache","VulkanCache"})
             Add(L(leaf),"顯示卡",leaf,reason:"著色器需重新編譯，下次啟動遊戲可能暫時卡頓。");
 
@@ -235,7 +258,6 @@ internal static partial class ExtendedRules
             Add(Win(@"Logs\CBS"),SystemCategory,"已輪替的 CBS 記錄","TrustedInstaller|TiWorker",
                 [".log",".cab"],top:true,prefix:"CbsPersist_",reason:LogReason,days:30);
             Add(Win(@"SoftwareDistribution\Download"),SystemCategory,"Windows Update 下載",held:true);
-            Add(D(@"NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts"),SystemCategory,"NVIDIA 更新工作",held:true);
             if (Path.GetDirectoryName(roots.Windows) is { Length:>0 } drive)
                 Add(Path.Combine(drive,@"NVIDIA\DisplayDriver"),SystemCategory,"NVIDIA 驅動程式安裝封存",held:true);
         }

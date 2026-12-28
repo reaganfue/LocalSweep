@@ -4,10 +4,21 @@ using System.Security.Cryptography;
 
 namespace LocalSweep;
 
-internal sealed record DuplicateGroup(IndexedFile[] Files)
+internal sealed record DuplicateGroup(IndexedFile[] Files,string Digest)
 {
     internal long Size => Files[0].Size;
     internal long RedundantBytes => checked(Size*(Files.Length-1));
+
+    internal TargetSpec? Review(IndexedFile candidate,IndexedFile? keeper)
+    {
+        if(keeper==null || candidate.Identity==keeper.Identity || candidate.Size!=keeper.Size ||
+            !Files.Contains(candidate) || !Files.Contains(keeper) ||
+            candidate.Path.Equals(keeper.Path,StringComparison.OrdinalIgnoreCase)) return null;
+        bool Verify(CancellationToken token)=>DuplicateFinder.Verify(candidate,keeper,Digest,token);
+        return new(candidate.Path,"重複檔案","保留檔案："+keeper.Path+"。只回收所選副本，兩份內容及身分須與比對時一致。",
+            false,()=>Verify(default),ReviewKind.Analysis)
+            { VerifyPair=(path,token)=>path==candidate.Path && Verify(token) };
+    }
 }
 
 internal sealed record DuplicateResult(DuplicateGroup[] Groups,int Skipped)
@@ -20,6 +31,9 @@ internal static class DuplicateFinder
     internal static Task<DuplicateResult> FindAsync(FileInventory inventory,long minBytes,
         IProgress<string>? progress,CancellationToken token) =>
         Task.Run(()=>new Comparison(progress,token).Find(inventory,minBytes),token);
+
+    internal static bool Verify(IndexedFile a,IndexedFile b,string digest,CancellationToken token) =>
+        new Comparison(null,token).Equal(a,b,digest);
 
     private sealed class Comparison(IProgress<string>? progress,CancellationToken token)
     {
@@ -44,7 +58,7 @@ internal static class DuplicateFinder
             foreach (var file in inventory.Files)
             {
                 token.ThrowIfCancellationRequested();
-                if (file.Size<minimum) continue;
+                if (file.Size<minimum || ProtectedPaths.NoRead(file.Path) || ProtectedPaths.InventoryOnly(file.Path)) continue;
                 if (!sizes.TryGetValue(file.Size,out var bucket)) sizes.Add(file.Size,bucket=[]);
                 bucket.Add(file);
             }
@@ -67,8 +81,8 @@ internal static class DuplicateFinder
                     if (!byHash.TryGetValue(hash,out var matches)) byHash.Add(hash,matches=[]);
                     matches.Add(file);
                 }
-                foreach (var matches in byHash.Values)
-                    if (matches.Count>1) Confirm(matches,groups);
+                foreach (var (digest,matches) in byHash)
+                    if (matches.Count>1) Confirm(matches,digest,groups);
             }
 
             // Earlier groups can change while the rest of the drive is being read.
@@ -87,7 +101,7 @@ internal static class DuplicateFinder
                     }
                     catch (Exception e) when (FileInventory.ReadFailure(e)) { failed.Add(file); }
                 }
-                if (valid.Count>1) current.Add(new(valid.ToArray()));
+                if (valid.Count>1) current.Add(new(valid.ToArray(),group.Digest));
             }
             var result=new DuplicateResult(current.OrderByDescending(g=>g.RedundantBytes).ToArray(),failed.Count);
             token.ThrowIfCancellationRequested();
@@ -120,7 +134,7 @@ internal static class DuplicateFinder
         }
 
         // Equal hashes are candidates only. Keep separate byte-equivalence classes even on collision.
-        private void Confirm(List<IndexedFile> matches,List<DuplicateGroup> result)
+        private void Confirm(List<IndexedFile> matches,string digest,List<DuplicateGroup> result)
         {
             var sets=new List<List<IndexedFile>>();
             var identities=new HashSet<FileIdentity>();
@@ -134,7 +148,7 @@ internal static class DuplicateFinder
                 else group.Add(file);
             }
             foreach (var set in sets)
-                if (set.Count>1) result.Add(new(set.ToArray()));
+                if (set.Count>1) result.Add(new(set.ToArray(),digest));
         }
 
         private bool Matches(List<IndexedFile> set,IndexedFile file)
@@ -150,11 +164,13 @@ internal static class DuplicateFinder
             return false;
         }
 
-        private bool Equal(IndexedFile a,IndexedFile b)
+        internal bool Equal(IndexedFile a,IndexedFile b,string? digest=null)
         {
+            token.ThrowIfCancellationRequested();
             var reading=a;
             try
             {
+                using var hash=digest==null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 using var left=FileIdentity.OpenIndexed(a);
                 reading=b;
                 using var right=FileIdentity.OpenIndexed(b);
@@ -168,12 +184,13 @@ internal static class DuplicateFinder
                     reading=b;
                     right.ReadExactly(second,0,count);
                     same=first.AsSpan(0,count).SequenceEqual(second.AsSpan(0,count));
+                    hash?.AppendData(first,0,count);
                     remaining-=count;
                 }
                 FileIdentity.VerifyIndexed(right,b);
                 reading=a;
                 FileIdentity.VerifyIndexed(left,a);
-                return same;
+                return same && (hash==null || Convert.ToHexString(hash.GetHashAndReset())==digest);
             }
             catch (Exception e) when (FileInventory.ReadFailure(e))
             {

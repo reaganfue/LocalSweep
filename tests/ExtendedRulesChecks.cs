@@ -48,7 +48,7 @@ internal static class ExtendedRulesChecks
         Directory.SetLastWriteTimeUtc(archived,DateTime.UtcNow.AddDays(-30));
         string driver=Seed(@"NVIDIA\DisplayDriver\old\archive.exe");
         using var cts=new CancellationTokenSource();
-        var scan=ExtendedRules.CleanAt(roots,false,false,cts.Token).ToArray();
+        var scan=ExtendedRules.CleanAt(roots,false,false,cts.Token,new(Shaders:true)).ToArray();
         cts.Cancel();
         foreach (var path in caches)
             check("C13 cache "+Path.GetRelativePath(folder,path),scan.Count(row=>row.Path==path)==1);
@@ -67,7 +67,7 @@ internal static class ExtendedRulesChecks
         check("C13 validation independent of previous scan token",old?.Hold==null && old?.StillValid()==true);
         File.SetLastWriteTimeUtc(caches[0],DateTime.UtcNow);
         check("C13 changed time rejected",old?.StillValid()==false);
-        var opted=ExtendedRules.CleanAt(roots,true,true,token).ToArray();
+        var opted=ExtendedRules.CleanAt(roots,true,true,token,new(Shaders:true)).ToArray();
         using var identity=WindowsIdentity.GetCurrent();
         bool elevated=new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         check("C13 elevated check at both boundaries",opted.Any(row=>row.Path==system &&
@@ -168,5 +168,6 @@ internal static class ExtendedRulesChecks
         check("P14 nested repository after selection",modules?.StillValid()==false);
         File.WriteAllText(Full(@"projects\demo\package.json"),"{}");
         check("P14 build script removed",projects.SingleOrDefault(row=>row.Path==Full(@"projects\demo\dist"))?.StillValid()==false);
+        ExpandedRulesChecks.Run(check,roots,Seed,valid,elevated);
     }
 }

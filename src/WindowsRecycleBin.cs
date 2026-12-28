@@ -54,8 +54,9 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             rule.Access is RuleAccess.Recycle or RuleAccess.Confirm && ScanComparison.SameRule(file.Rule,rule);
     }
 
-    internal static bool CheckPath(WorkItem item,string parent,FileIdentity parentId)
+    internal static bool CheckPath(WorkItem item,string parent,FileIdentity parentId,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         var file=item.File;
         if (item.Proof is { } proof)
         {
@@ -63,7 +64,7 @@ internal sealed class WindowsRecycleBin : IRecycleBin
                 FileIdentity.Read(parent,directory:true)!=parentId) return false;
             return item.Restore is { } ticket
                 ? RestoreDestinationAvailable(file.Path,ticket,parentId) && RecycledFile(ticket.BinPath,file,proof)
-                : proof.Current(parentId);
+                : proof.Current(parentId,token);
         }
         if (!Scanner.AllowedAncestors(parent,file.Rule) ||
             FileIdentity.Read(parent,directory:true)!=parentId) return false;
@@ -117,10 +118,11 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             if (!(item.Proof?.Authorizes(item) ?? Allowed(file,item.Restore)) || Path.GetDirectoryName(file.Path) is not { } parent ||
                 FileIdentity.Read(parent,directory:true) is not { } parentId)
                 return new(Outcome.Skipped,"限本機固定磁碟、內建規則及可確認身分的檔案。");
-            if (!CheckPath(item,parent,parentId))
+            if (!CheckPath(item,parent,parentId,stop))
                 return new(Outcome.Skipped,restoring ?
                     "原位置已被占用、上層目錄改變，或無法確認回收項目。未覆寫檔案。" :
                     "檔案已變更、唯讀、程式正在使用或無法確認狀態。請關閉相關程式後重新掃描。");
+            stop.ThrowIfCancellationRequested();
             var sink=new RecycleSink(item,parent,parentId,stop);
             op=Operation();
             // Only a separately approved and inventoried tree may be moved as a unit.
@@ -162,6 +164,10 @@ internal sealed class WindowsRecycleBin : IRecycleBin
             if (sink.ItemId==null || !Absent(file.Path) || !RecycledFile(actual,file,item.Proof)) return Unknown();
             return new(Outcome.Recycled,"已確認 Windows 回收項目。",new(sink.ItemId,actual,parentId) {Original=file});
         }
+        catch (OperationCanceledException) when (!submitted && stop.IsCancellationRequested)
+        {
+            return new(Outcome.NotStarted,"已取消。");
+        }
         catch (Exception ex)
         {
             return submitted ? Unknown() : new(Outcome.Failed,$"無法準備 Windows 作業（0x{ex.HResult:X8}），請檢查權限或檔案狀態。");
@@ -192,7 +198,7 @@ internal sealed class RecycleSink(WorkItem request,string parent,FileIdentity pa
         try
         {
             if (!Accepted && !Refused && !token.IsCancellationRequested && matches() &&
-                WindowsRecycleBin.CheckPath(request,parent,parentId))
+                WindowsRecycleBin.CheckPath(request,parent,parentId,token) && !token.IsCancellationRequested)
             {
                 Accepted=true;
                 return 0;

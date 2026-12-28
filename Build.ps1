@@ -1,9 +1,19 @@
 [CmdletBinding()]
-param([switch]$Test, [switch]$Package, [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildId)
+param([switch]$Test, [switch]$Package, [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildId, [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$SigningThumbprint)
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
 $ProgressPreference = 'SilentlyContinue'
+function Invoke-ReleaseSigning([string]$File) {
+    if (!$SigningThumbprint) { return }
+    $tool=(Get-Command signtool.exe -CommandType Application -ErrorAction Stop).Source
+    & $tool sign /sha1 $SigningThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $File
+    if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
+    $sig=Get-AuthenticodeSignature -LiteralPath $File
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $SigningThumbprint -or
+        !$sig.TimeStamperCertificate) { throw 'Unverified timestamp or signer' }
+}
+if ($SigningThumbprint -and !$Package) { throw 'Signing requires a private packaging stage' }
 $publish = Join-Path $PSScriptRoot 'app'
 if ($Package) {
     $Test=$true
@@ -11,6 +21,7 @@ if ($Package) {
     $stage=Join-Path $PSScriptRoot "artifacts\build-$BuildId"
     if (Test-Path -LiteralPath $stage) { throw "Use a new BuildId. Keeping $stage" }
     [void](New-Item -ItemType Directory -Path $stage)
+    $env:LOCALSWEEP_SHOT_ID="build-$BuildId"
     $publish=Join-Path $stage 'app'
     $assets=Join-Path $stage 'release'
     $version=([xml](Get-Content src/LocalSweep.csproj -Raw)).Project.PropertyGroup.Version
@@ -49,6 +60,7 @@ if ($Test) {
 & $dotnet publish src/LocalSweep.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None @isolate -o $publish
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 if ($Package) {
+    Invoke-ReleaseSigning "$publish\LocalSweep.exe"
     $powershell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     & $powershell -NoProfile -STA -File .\tests\Smoke.ps1 -AppDirectory $publish
     if ($LASTEXITCODE -ne 0) { throw "Packaged GUI smoke failed" }
@@ -57,6 +69,7 @@ if ($Package) {
     foreach ($script in 'Package.ps1','Test-Package.ps1') {
         & $powershell -NoProfile -File ".\packaging\$script" -Source $publish -Destination $assets -Version $version
         if ($LASTEXITCODE -ne 0) { throw "Packaging step failed: $script" }
+        if ($script -eq 'Package.ps1') { Invoke-ReleaseSigning "$assets\LocalSweep-$version-win-x64.msi" }
     }
     $lines=Get-ChildItem -LiteralPath $assets -File | Sort-Object Name | ForEach-Object {
         (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()+'  '+$_.Name

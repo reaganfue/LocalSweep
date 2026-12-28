@@ -25,6 +25,7 @@ FileOf(Path.Combine(cache,"old.tmp"),100,9,10);
 FileOf(Path.Combine(Folder("TempOld"),"other.tmp"),7,12,12);
 var rules = new[]{new Rule(cache, "測試暫存","暫存資料可能仍在使用。",[".tmp"])};
 var scanner = new Scanner(rules);
+if (args.Contains("--workspace-only")) return WindowChecks.Run(basePath,scanner,root,cache) ? 0 : 1;
 var failed = 0;
 void Check(string name, bool ok)
 {

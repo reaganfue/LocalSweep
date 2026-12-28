@@ -5,7 +5,14 @@ using System.Security.Principal;
 namespace LocalSweep;
 
 internal sealed record ExtendedTarget(string Path,string Category,string Reason,bool Directory,
-    Func<bool> StillValid,string? Hold=null,Action? Recycled=null);
+    Func<bool> StillValid,string? Hold=null,Action? Recycled=null)
+{
+    internal long? InventoryBytes {get;init;}
+    internal string? Cost {get;init;}
+}
+
+internal readonly record struct ExtendedOptions(bool Shaders=false,bool Packages=false,bool AI=false,
+    bool Electron=false,bool Nvidia=false,bool VirtualDisks=false,bool Unity=false);
 
 internal static partial class ExtendedRules
 {
@@ -33,21 +40,24 @@ internal static partial class ExtendedRules
         ".sqlite" or ".sqlite3" or ".mdf" or ".vhd" or ".vhdx" or ".vmdk" or ".rdp" or ".ppk" or ".keystore" or
         ".jks" or ".ovpn" or ".wallet" or ".kdb" or ".vault";
 
-    internal static bool Folder(string path)
+    internal static bool Folder(string path)=>LocalFolder(path,false);
+
+    private static bool LocalFolder(string path,bool inventory)
     {
         try
         {
             return path.Length>3 && char.IsAsciiLetter(path[0]) && path[1]==':' && path[2]=='\\' &&
                 Path.GetFullPath(path)==path && !path.AsSpan(3).Contains(':') &&
                 !path.Split('\\').Any(part=>part.EndsWith('.') || part.EndsWith(' ')) &&
-                !ProtectedPaths.IsSensitiveTree(path) && new DriveInfo(path[..3]).DriveType==DriveType.Fixed &&
+                (inventory ? !ProtectedPaths.NoRead(path) : !ProtectedPaths.IsSensitiveTree(path)) &&
+                new DriveInfo(path[..3]).DriveType==DriveType.Fixed &&
                 FileInventory.AllowedFolder(path) && FileIdentity.Read(path,directory:true)!=null;
         }
         catch (Exception e) when (ReadFailure(e)) { return false; }
     }
 
-    internal static IEnumerable<ExtendedTarget> Projects(string root,CancellationToken token) =>
-        ProjectRules.Scan(root,token);
+    internal static IEnumerable<ExtendedTarget> Projects(string root,CancellationToken token,bool unity=false) =>
+        ProjectRules.Scan(root,token,unity);
 
     internal static IEnumerable<ExtendedTarget> Installers(CancellationToken token) =>
         InstallersAt(RuleRoots.Current,token);
@@ -100,26 +110,34 @@ internal static partial class ExtendedRules
         }
     }
 
-    internal static IEnumerable<ExtendedTarget> Clean(bool system,bool media,CancellationToken token) =>
-        CleanAt(RuleRoots.Current,system,media,token);
+    internal static IEnumerable<ExtendedTarget> Clean(bool system,bool media,CancellationToken token,
+        ExtendedOptions options=default) => CleanAt(RuleRoots.Current,system,media,token,options);
 
-    internal static IEnumerable<ExtendedTarget> CleanAt(RuleRoots roots,bool system,bool media,CancellationToken token)
+    internal static IEnumerable<ExtendedTarget> CleanAt(RuleRoots roots,bool system,bool media,CancellationToken token,
+        ExtendedOptions options=default,Func<CancellationToken,AppInventory>? readInstalled=null)
     {
         token.ThrowIfCancellationRequested();
         var usage=new UsageGuard();
-        var rules=Catalog(roots,system,media,token);
+        var rules=Catalog(roots,system,media,token,options);
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in AdditionalTargets(roots,options,system,token))
+            if (seen.Add(item.Path)) yield return item;
         var reports=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+        // Load the registry only when a qualifying installer needs it. Never
+        // reuse the scan snapshot to authorize a subsequent review or move.
+        readInstalled??=stop=>AppsWindows.Services().Read(stop);
+        AppInventory? registrations=null;
+        AppInventory Installed(bool fresh)=>fresh ? readInstalled(default) : (registrations??=readInstalled(token));
         var ownChanges=new Dictionary<string,(FileIdentity Parent,DateTime Written)>(StringComparer.OrdinalIgnoreCase);
         var now=DateTime.UtcNow;
         foreach (var rule in rules)
         {
             token.ThrowIfCancellationRequested();
-            if (!Folder(rule.Root)) continue;
+            if (!options.Shaders && rule.Group=="顯示卡" || !Folder(rule.Root)) continue;
             if (rule.Access is RuleAccess.AnalyzeOnly or RuleAccess.Protected)
             {
                 if (seen.Add(rule.Root))
-                    yield return new(rule.Root,rule.Group,rule.Category+"。"+rule.Reason,true,()=>false,rule.Reason);
+                    yield return new(rule.Root,rule.Group,rule.Category,true,()=>false,rule.Reason){Cost="僅查看"};
                 continue;
             }
             var overlaps=rules.Where(other=>Scanner.Within(rule.Root,other.Root) ||
@@ -138,11 +156,13 @@ internal static partial class ExtendedRules
                     if (child is DirectoryInfo sub)
                     {
                         if (!rule.TopOnly && !overlaps.Any(r=>r!=rule && Scanner.Within(sub.FullName,r.Root) &&
-                            r.Access is RuleAccess.Protected or RuleAccess.AnalyzeOnly)) pending.Push(sub);
+                            (r.Access is RuleAccess.Protected or RuleAccess.AnalyzeOnly ||
+                             !options.Shaders && r.Group=="顯示卡"))) pending.Push(sub);
                         continue;
                     }
                     if (child is not FileInfo file || !Scanner.Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now) ||
                         Scanner.Match(file,overlaps,rule) is not { } match ||
+                        !ExtraName(file,match) ||
                         !Scanner.Old(file.CreationTimeUtc,file.LastWriteTimeUtc,now,match.MinDays) ||
                         !seen.Add(file.FullName)) continue;
                     bool reportReady=true;
@@ -156,7 +176,7 @@ internal static partial class ExtendedRules
                             reports.Add(report,reportReady);
                         }
                     }
-                    yield return FileTarget(file,match,folderId,usage,reportReady,ownChanges);
+                    yield return FileTarget(file,match,folderId,usage,reportReady,ownChanges,Installed);
                 }
             }
         }
@@ -189,8 +209,8 @@ internal static partial class ExtendedRules
 
     // Check every sibling before offering any part of a report. Never use
     // Children here, since an incomplete listing cannot establish eligibility.
-    private static bool InactiveReport(string root,Rule rule,CancellationToken token,
-        Dictionary<string,(FileIdentity Parent,DateTime Written)>? ownChanges=null)
+    internal static bool InactiveReport(string root,Rule rule,CancellationToken token,
+        Dictionary<string,(FileIdentity Parent,DateTime Written)>? ownChanges=null,Func<string,bool>? syncFolder=null)
     {
         if (root.Length==0 || !Folder(root)) return false;
         var pending=new Stack<FileSystemInfo>();
@@ -211,9 +231,12 @@ internal static partial class ExtendedRules
                 !Scanner.Old(item.CreationTimeUtc,modified,now)) return false;
             if (item is not DirectoryInfo dir)
             {
+                if (rule.Id=="extra.ota" && item.Extension.ToLowerInvariant() is not
+                    (".exe" or ".cab" or ".7z" or ".zip" or ".dll" or ".nvi" or ".cat" or ".inf")) return false;
                 if (!FileIdentity.Available(item.FullName) || FileIdentity.Read(item.FullName)==null) return false;
                 continue;
             }
+            if (!CanDescend(dir.FullName,syncFolder)) return false;
             foreach (var child in dir.EnumerateFileSystemInfos())
             {
                 if (visited+pending.Count>=4096) return false;
@@ -223,11 +246,18 @@ internal static partial class ExtendedRules
         return true;
     }
 
+    // A nested Cloud Files root need not have an identifiable name or an
+    // offline attribute. Recheck each directory before reading any children.
+    internal static bool CanDescend(string path,Func<string,bool>? syncFolder) =>
+        (File.GetAttributes(path)&(FileInventory.Skip|FileAttributes.Directory))==FileAttributes.Directory &&
+        !(syncFolder??ProtectedPaths.SyncFolder)(path);
+
     private static ExtendedTarget FileTarget(FileInfo file,Rule rule,FileIdentity parent,UsageGuard usage,bool reportReady,
-        Dictionary<string,(FileIdentity Parent,DateTime Written)> ownChanges)
+        Dictionary<string,(FileIdentity Parent,DateTime Written)> ownChanges,Func<bool,AppInventory> installed)
     {
         string path=file.FullName;
         string folder=file.DirectoryName!;
+        AppEntry? registration=null;
         var item=new Candidate(path,file.Length,file.LastWriteTimeUtc,rule)
         {
             Created=file.CreationTimeUtc,Identity=FileIdentity.Read(path)
@@ -245,7 +275,7 @@ internal static partial class ExtendedRules
                     FileIdentity.Read(path,item)==null || !Scanner.Within(path,rule.Root) ||
                     !Scanner.AllowedExtension(new FileInfo(path),rule) ||
                     !Scanner.Old(item.Created,item.Modified,DateTime.UtcNow,rule.MinDays))) return Unknown;
-                return probe.Check(rule,path);
+                return probe.Check(rule,path) ?? ExtraBlock(item,installed,recheck,ref registration);
             }
             catch (Exception e) when (ReadFailure(e)) { return Unknown; }
         }
@@ -259,7 +289,15 @@ internal static partial class ExtendedRules
             }
             catch(Exception e) when(ReadFailure(e)) { ownChanges.Remove(folder); }
         }
+        string? cost=rule.Group=="顯示卡" ? "重建耗時" : rule.Id switch
+        {
+            "extra.ai"=>"離線重建",
+            "extra.electron" or "extra.conda" or "pip.http-v2" or "pip.wheels" or "extra.Rustup 下載" or
+                "extra.Poetry artifacts" or "extra.Poetry cache" or "extra.pyenv"=>"須下載",
+            _=>null
+        };
         return new(path,rule.Group,rule.Category+"。"+rule.Reason,false,
-            ()=>hold==null && Block(new UsageGuard(),true)==null,hold,rule.Id=="extra.wer" ? RememberParent : null);
+            ()=>hold==null && Block(new UsageGuard(),true)==null,hold,rule.Id=="extra.wer" ? RememberParent : null)
+            {Cost=cost};
     }
 }

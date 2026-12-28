@@ -19,24 +19,31 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !char.IsAsciiLetter(path[0]) || path[1] != ':')
             throw new IOException("請選擇本機磁碟或輸入完整的本機資料夾路徑。");
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (ProtectedPaths.NoRead(full)) throw new IOException("已略過同步或禁讀目錄。請選擇其他本機資料夾。");
         if (new DriveInfo(Path.GetPathRoot(full)!).DriveType is not (DriveType.Fixed or DriveType.Removable))
             throw new IOException("僅支援本機磁碟與卸除式磁碟。");
-        for (DirectoryInfo? d = new(full); d != null; d = d.Parent)
+        var chain=new Stack<DirectoryInfo>();
+        for (DirectoryInfo? d = new(full); d != null; d = d.Parent) chain.Push(d);
+        foreach(var d in chain)
         {
             if (!d.Exists) throw new IOException("找不到資料夾或沒有讀取權限，請重新選取。");
-            if (d.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("路徑包含連結或重新解析點，請改選實際資料夾。");
+            if ((d.Attributes & (Skip & ~FileAttributes.System))!=0 || ProtectedPaths.SyncFolder(d.FullName))
+                throw new IOException("路徑包含連結、離線或同步目錄，請改選本機實體資料夾。");
         }
         return full;
     }
 
     public Task<Batch> ScanAsync(string path,CancellationToken token) => ScanAsync(path,token,false);
 
-    internal async Task<Batch> ScanAsync(string path, CancellationToken token,bool deep)
+    internal Task<Batch> ScanAsync(string path,CancellationToken token,bool deep) =>
+        ScanAsync(path,token,deep,false);
+
+    internal async Task<Batch> ScanAsync(string path, CancellationToken token,bool deep,bool previewOnly)
     {
         token.ThrowIfCancellationRequested();
         var root = await Task.Run(() => LocalDirectory(path),token).ConfigureAwait(false);
-        var disk = Capture(() => Analyze(root,token), "磁碟分析失敗，請確認分析引擎完整且目錄可讀。");
+        var disk = previewOnly ? Task.FromResult<(Report? Value,string? Error)>((null,null)) :
+            Capture(() => Analyze(root,token), "磁碟分析失敗，請確認分析引擎完整且目錄可讀。");
         var preview = Capture(() => Task.Run(() =>
         {
             int errors=0;
@@ -62,10 +69,19 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
     private async Task<Report> Analyze(string root, CancellationToken token)
     {
         // Keep the file open without write/delete sharing through launch.
+        if(ProtectedPaths.NoRead(analyzer) || !FileInventory.AllowedFolder(Path.GetDirectoryName(analyzer)!) ||
+           (File.GetAttributes(analyzer)&Skip)!=0) throw new IOException("無法安全讀取分析引擎。");
         using var binary = File.OpenRead(analyzer);
         var hash = await SHA256.HashDataAsync(binary, token).ConfigureAwait(false);
         if (Convert.ToHexString(hash) != AnalyzerHash)
             throw new InvalidDataException("分析引擎驗證失敗，已停止磁碟分析。請還原原版引擎。");
+        // The bundled analyzer has no subtree exclusion contract. Do not pass it a mixed scope.
+        if(await Task.Run(()=>NeedsProtectedScan(root,token),token).ConfigureAwait(false))
+        {
+            var inventory=await FileInventory.ScanAsync(root,null,token).ConfigureAwait(false);
+            return new(root,inventory.Bytes,inventory.Files.Length,"partial",inventory.Children(root),
+                inventory.Large(100L<<20,"",token).Select(file=>new Usage(file.Path,file.Size,false,"complete",inventory.Bytes)).ToArray());
+        }
         var info = new ProcessStartInfo(analyzer)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
@@ -91,6 +107,30 @@ public sealed partial class Scanner(Rule[]? rules = null, string? engine = null)
         token.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new InvalidDataException("分析引擎無法完成掃描，請確認資料夾仍可讀取。");
         return Parse(output.Result, root, token);
+    }
+
+    private static bool NeedsProtectedScan(string root,CancellationToken token)
+    {
+        var pending=new Stack<DirectoryInfo>();
+        pending.Push(new(root));
+        try
+        {
+            while(pending.TryPop(out var directory))
+            {
+                token.ThrowIfCancellationRequested();
+                if((directory.Attributes&(Skip & ~FileAttributes.System))!=0 ||
+                    ProtectedPaths.SyncFolder(directory.FullName)) return true;
+                foreach(var child in directory.EnumerateFileSystemInfos())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if((child.Attributes&(Skip & ~FileAttributes.System))!=0 || ProtectedPaths.NoRead(child.FullName))
+                        return true;
+                    if(child is DirectoryInfo folder) pending.Push(folder);
+                }
+            }
+            return false;
+        }
+        catch(Exception e) when(FileInventory.ReadFailure(e)) { return true; }
     }
 
     public static Report Parse(string json, string root, CancellationToken token = default)

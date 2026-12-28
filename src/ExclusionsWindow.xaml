@@ -10,11 +10,14 @@
         <StackPanel DockPanel.Dock="Top">
             <DockPanel>
                 <Border DockPanel.Dock="Right" Background="#D9F4EF" CornerRadius="7" Padding="10,5">
-                    <TextBlock Text="關閉程式即清空" FontWeight="SemiBold" Foreground="#066653" FontSize="13"/>
+                    <TextBlock Name="Snapshot" FontWeight="SemiBold" Foreground="#066653" FontSize="13" TextWrapping="Wrap" MaxWidth="450" AutomationProperties.LiveSetting="Polite"/>
                 </Border>
                 <TextBlock Text="排除清單" Style="{StaticResource Headline}"/>
             </DockPanel>
-            <TextBlock Text="排除的檔案與資料夾仍會計入空間分析，但不列入清理預覽與試算。" TextWrapping="Wrap" Margin="0,8,0,16"/>
+            <TextBlock Text="排除項目仍計入空間分析。變更立即生效，關閉後只沿用已存快照。可到「紀錄與設定」儲存。" TextWrapping="Wrap" Margin="0,8,0,12"/>
+            <Expander Name="Changes" Header="檢視未儲存的差異" Margin="0,0,0,8">
+                <TextBox Name="Differences" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="76" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="未儲存的排除差異"/>
+            </Expander>
             <TextBlock Text="輸入檔案或資料夾的完整路徑。資料夾會包含所有子目錄。" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             <DockPanel Margin="0,6,0,0">
                 <Button Name="AddPath" DockPanel.Dock="Right" Content="加入排除" Click="AddClick" Style="{StaticResource Main}" Margin="10,0,0,0"/>

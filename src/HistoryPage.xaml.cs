@@ -14,6 +14,13 @@ public partial class HistoryPage : UserControl
 
     internal ExecutionReport? Current => Batches.SelectedItem as ExecutionReport;
     internal ExecutionRow? Selected => Results.SelectedItem as ExecutionRow;
+    // WPF tracks selected records by hash. Keep follow-up readings outside those records.
+    private readonly Dictionary<ExecutionReport,DriveReading> readings=new(ReferenceEqualityComparer.Instance);
+    internal string Outstanding()
+    {
+        var counts=Batches.Items.Cast<ExecutionReport>().Select(b=>b.Rows.Count(r=>r.CanRestore)).Where(n=>n>0).ToArray();
+        return counts.Length>0 ? $"尚有 {counts.Length:N0} 批、{counts.Sum():N0} 項可嘗試復原。關閉後憑據失效，只能自行檢查 Windows 資源回收筒。" : "";
+    }
 
     internal void Publish(ExecutionReport report)
     {
@@ -35,19 +42,37 @@ public partial class HistoryPage : UserControl
         State.Text=report.Uncertain ? "已停止，請核對" : report.Canceled ? "已取消" :
             complete ? "全部完成" : done>0 ? "部分完成" : "未完成";
         State.Foreground=complete ? Brushes.Teal : Brushes.SaddleBrown;
-        AmountTitle.Text=report.Restoring ? "已復原檔案大小" : "已回收檔案大小";
+        AmountTitle.Text=report.Restoring ? "已復原檔案大小" : "已移至資源回收筒";
         Amount.Text=Units.Format(report.Amount);
         Amount.ToolTip=$"{report.Amount:N0} 位元組";
-        Drive.Text=report.Root[..2]+" 可用空間變化";
+        Drive.Text=report.Space.Drive+" 可用空間變化";
         Scope.Text="掃描範圍　"+report.Root;
         Scope.ToolTip=report.Root;
-        Delta.Text=report.Difference is long diff ? (diff>0 ? "+" : diff<0 ? "−" : "")+Units.Format(Math.Abs(diff)) : "無法取得";
+        Delta.Text=DriveReading.Change(report.Difference);
         Delta.ToolTip=report.Difference==null ? "無法讀取前後容量。" :
             $"作業前 {report.Before:N0} B　作業後 {report.After:N0} B";
+        Measurements.Text=report.Space.Times;
+        ShowLatest();
+        var warning=Outstanding();
+        Lifetime.Text=warning.Length>0 ? warning : "本次沒有可用的復原憑據。保存的紀錄僅供查閱。";
         Summary.Text=$"成功 {done:N0}　略過 {report.Count(Outcome.Skipped):N0}　失敗 {report.Count(Outcome.Failed):N0}　"+
             $"結果不明 {report.Count(Outcome.Unknown):N0}　未執行 {report.Count(Outcome.NotStarted):N0}";
         Rescan.Text=report.RescanNote+"　回收筒仍占空間，容量變化也包含其他程式的影響。";
         RefreshActions();
+    }
+
+    internal void Measured(ExecutionReport report,DriveReading reading)
+    {
+        readings[report]=reading;
+        if (ReferenceEquals(Current,report)) ShowLatest();
+    }
+
+    private void ShowLatest()
+    {
+        Latest.Text=Current is {} report && readings.TryGetValue(report,out var reading)
+            ? $"再量 {DriveReading.Reading(reading.After,reading.AfterUtc)}　較作業前 {DriveReading.Change(reading.Difference)}"
+            : "";
+        Latest.Visibility=Latest.Text.Length>0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RowChanged(object sender,SelectionChangedEventArgs e) => RefreshActions();

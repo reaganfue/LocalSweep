@@ -38,6 +38,41 @@ internal static class DeepWindowChecks
         {
             win.Show();
             win.UpdateLayout();
+            var extended=new ExtendedWindow(false,new(),folder,[folder]);
+            try
+            {
+                extended.Show();
+                extended.UpdateLayout();
+                require(new[]{extended.Electron,extended.AI,extended.Packages,extended.VirtualDisks,extended.NvidiaOta,
+                    extended.UnityLibrary}.All(item=>item.IsChecked==false) && !extended.NvidiaOta.IsEnabled &&
+                    extended.ExtraFlags.IsVisible && !extended.UnityLibrary.IsVisible,"R20 expanded options start off");
+                extended.SystemScope.IsChecked=true;
+                require(extended.NvidiaOta.IsEnabled,"R20 OTA additionally needs system");
+                extended.NvidiaOta.IsChecked=true;
+                extended.SystemScope.IsChecked=false;
+                require(extended.NvidiaOta.IsChecked==false && !extended.NvidiaOta.IsEnabled,"R20 system opt out clears OTA");
+                save("extended20",extended);
+                extended.Mode.SelectedIndex=1;
+                extended.UpdateLayout();
+                require(extended.UnityLibrary.IsVisible && !extended.ExtraFlags.IsVisible,"R20 Unity in project mode only");
+            }
+            finally {extended.Close();}
+            var held=new TargetSpec(Full(@"docker_data.vhdx"),"Docker Desktop","虛擬磁碟",false,()=>false,
+                ReviewKind.Storage,"由 Docker Desktop 管理。"){Cost="僅查看",InventoryBytes=2097152};
+            var inventory=new ExtendedWindow(false,new(),folder,[folder],[held]);
+            try
+            {
+                inventory.Show();
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while(inventory.Results.Items.Count==0) await Task.Delay(25,timeout.Token);
+                inventory.Results.SelectedIndex=0;
+                click(inventory.Select);
+                inventory.UpdateLayout();
+                require(inventory.Guide.IsVisible && !inventory.Review.IsEnabled && inventory.Detail.Text.Contains("2 MiB") &&
+                    inventory.Detail.Text.Contains("僅查看"),"R20 read-only handoff cannot be selected or submitted");
+                save("inventory20",inventory);
+            }
+            finally {inventory.Close();}
             var option=Get<CheckBox>("DeepMode");
             require(option.IsVisible && option.IsChecked==false,"D8 opt-in default");
             Get<TextBox>("Target").Text=folder;

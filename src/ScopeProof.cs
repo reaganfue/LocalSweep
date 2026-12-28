@@ -5,7 +5,12 @@ namespace LocalSweep;
 
 internal enum ReviewKind { Storage, Project, Installer, Residue, Analysis }
 internal sealed record TargetSpec(string Path,string Category,string Reason,bool Directory,
-    Func<bool> StillValid,ReviewKind Kind,string? Hold=null,Action? Recycled=null);
+    Func<bool> StillValid,ReviewKind Kind,string? Hold=null,Action? Recycled=null)
+{
+    internal long? InventoryBytes {get;init;}
+    internal string? Cost {get;init;}
+    internal Func<string,CancellationToken,bool>? VerifyPair {get;init;}
+}
 
 // An in-memory capability, never reconstructed from settings, reports or CLI input.
 internal sealed class ScopeProof
@@ -49,12 +54,14 @@ internal sealed class ScopeProof
             path.AsSpan(3).Contains(':') || path.Split('\\').Any(p=>p.EndsWith(' ')||p.EndsWith('.')) ||
             Scanner.LocalDirectory(folder)!=folder || FileIdentity.Read(folder,directory:true) is not { } id)
             throw new IOException("只支援可核對的本機固定磁碟路徑。");
-        if (!Permitted(source,exclusions)) throw new IOException("已排除、受保護、使用中，或規則已失效。");
+        if (!Permitted(source,exclusions,token)) throw new IOException("已排除、受保護、使用中，或規則已失效。");
         var nodes=Snapshot(path,source.Directory,true,token);
+        if(source.VerifyPair!=null && !source.VerifyPair(path,token))
+            throw new IOException("保留檔或副本已變更，請重新比對。");
         return new(source,exclusions.Copy(),id,nodes);
     }
 
-    private static bool Permitted(TargetSpec source,Exclusions exclusions)
+    private static bool Permitted(TargetSpec source,Exclusions exclusions,CancellationToken token)
     {
         string path=source.Path;
         if (exclusions.Matches(path) || exclusions.Entries.Any(x=>Scanner.Within(x,path)) ||
@@ -84,7 +91,8 @@ internal sealed class ScopeProof
                 Scanner.Within(Path.Combine(profile,"Downloads"),path) ||
                 Scanner.Within(Path.Combine(profile,"OneDrive"),path)) return false;
         }
-        return source.StillValid();
+        token.ThrowIfCancellationRequested();
+        return source.VerifyPair==null ? source.StillValid() : !source.Directory && source.Kind==ReviewKind.Analysis;
     }
 
     private static Stamp[] Snapshot(string root,bool folder,bool checkSafety,CancellationToken token)
@@ -96,6 +104,7 @@ internal sealed class ScopeProof
         while(pending.TryPop(out string? path))
         {
             token.ThrowIfCancellationRequested();
+            if(ProtectedPaths.NoRead(path)) throw new IOException("目錄包含禁讀位置。");
             var attrs=System.IO.File.GetAttributes(path);
             bool directory=attrs.HasFlag(FileAttributes.Directory);
             if (entries.Count>=250000 || (path==root && directory!=folder) ||
@@ -106,7 +115,7 @@ internal sealed class ScopeProof
             string relative=path==root ? "" : Path.GetRelativePath(root,path);
             if (directory)
             {
-                if (FileIdentity.Read(path,directory:true) is not { } identity)
+                if (ProtectedPaths.SyncFolder(path) || FileIdentity.Read(path,directory:true) is not { } identity)
                     throw new IOException("目錄無法核對。");
                 entries.Add(new(relative,identity,true,0,System.IO.File.GetCreationTimeUtc(path),
                     System.IO.File.GetLastWriteTimeUtc(path),attrs));
@@ -131,8 +140,9 @@ internal sealed class ScopeProof
     {
         try
         {
-            if (before && (path!=File.Path || !Permitted(target,excluded))) return false;
-            return Snapshot(path,Folder,before,token).SequenceEqual(tree);
+            if (before && (path!=File.Path || !Permitted(target,excluded,token))) return false;
+            return Snapshot(path,Folder,before,token).SequenceEqual(tree) &&
+                (!before || target.VerifyPair==null || target.VerifyPair(path,token));
         }
         catch (OperationCanceledException) { throw; }
         catch { return false; }

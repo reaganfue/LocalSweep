@@ -16,7 +16,7 @@
 | 14 · [purge](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/bin/purge.ps1) 與 `--paths` | 進階清理選專案建置產物，設定內管理常用位置。內建 12 個可能根目錄 | GUI 一次選一個根，命令列可彙整。最多向下四層。拒絕磁碟根、連結、追蹤檔、鎖定與無法確認的狀態。 |
 | 14 · 專案產物 | 16 種目錄另加專案直屬 `*.log`，清單如下 | 需有專案標記、內容證據與使用狀態檢查。驗混入原始碼、目錄變更與排除後代。[辨識](src/ProjectRules.cs) ／ [保護](src/ProjectRulesGuards.cs) |
 | 15 · [uninstall](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/bin/uninstall.ps1) 清單、查詢、排序、重掃、批次 | 應用程式 → 完整解除安裝。支援 `--list`、`--rescan`、`--dry-run` 顯示核准方式 | 先核准每個身分。程式不執行任意登錄指令。取消只停止等待與後續項目，失聯後同工作階段禁止重送。 |
-| 15 · MSI | [兩種入口](src/AppsWindows.cs)核對本機唯一登錄、名稱、發行者、版本與保護清單 | 一般入口交給 Windows。完整入口等待並回讀。客體僅真實移除該次安裝的 LocalSweep。 |
+| 15 · MSI | [兩種入口](src/AppsWindows.cs)核對本機唯一登錄、名稱、發行者、版本與保護清單 | 一般入口交給 Windows。完整入口等待並回讀。舊 Server 客體只驗 LocalSweep。Windows 11 測試另含指定的 7-Zip 及殘留，須依當批回執判定。 |
 | 15 · EXE、Steam、商店 | [EXE](src/RemovalExecutable.cs) 限可確認路徑、原廠簽章、發行者及參數。[AppX](src/RemovalPackages.cs) 限目前帳戶可卸載的 Store 主套件 | 未重現 Steam URI、任意靜默參數及跨帳號移除。無法確認時請使用 Windows 設定。以合成資料和唯讀盤點驗證，未卸載第三方產品。 |
 | 15 · 剩餘安裝目錄 | 重新讀取登錄與安裝位置，檢查原目錄身分、共用關係及內容，另選同磁碟殘留回收 | 只交接可證明獨占的指定暫存或記錄。未知內容、遊戲存檔和共用目錄均保留。[測試](tests/RemovalChecks.cs) |
 | 16 · [optimize](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/bin/optimize.ps1) 診斷 | 系統維護提供磁碟健康、啟動項計數、離線更新盤點及 DISM CheckHealth | 一次確認一項。更新清單可能過時。這裡沒有自動安裝更新或 DISM 修復。 |
@@ -42,7 +42,7 @@
 | [使用者 Temp](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/user.ps1#L22) | 有限 | 指定暫存副檔名與天數。沒有逐一處理所有檔案類型。 |
 | [WER 及 CrashDumps](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/user.ps1#L68) | 有限 | 檢查同份報告是否仍有活動。部分檔案、類型或目錄保持原狀。 |
 | [Squirrel 更新暫存](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/user.ps1#L121) | 保留 | 提示改由原程式管理。 |
-| [Electron 更新暫存](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/user.ps1#L160) | 保留 | 偵測安裝程式或 pending 目錄，不碰下載中的更新。 |
+| [Electron 更新暫存](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/user.ps1#L160) | 另選 | 只允許確認已安裝的同名同版且無其他待更新內容的舊 installer.exe。 |
 | [使用者記錄](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/user.ps1#L179) | 有限 | 限已知 Temp、Roaming 及指定產品的記錄位置。 |
 | [瀏覽器](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/caches.ps1#L22) | 有限 | Chrome 正式、Beta、Canary，Edge 正式、Beta、Dev，Brave、Vivaldi、360、夸克、BrowserOS、Firefox、Opera。限制已知設定檔位置。 |
 | [飛書、Lark](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/caches.ps1#L89) | 有限 | 依使用者設定檔和分區辨識指定快取，不清除帳號目錄。 |
@@ -63,7 +63,7 @@
 | [Go](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L450) | 保留 | 預設的模組下載和建置快取。不讀取自訂工具的清理指令。 |
 | [mise](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L490) | 保留 | 只辨識已知位置。 |
 | [Rust](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L579) | 有限 | 處理 Rustup 預設下載位置。保留 Cargo 共用套件，不從環境變數擴大範圍。 |
-| [Docker](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L670) | 保留 | 上游也不自動 prune 建置快取。本機可另外預覽 Docker 日誌。 |
+| [Docker](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L670) | 保留 | 上游也不自動 prune 建置快取。本機可另外預覽 Docker 日誌及盤點 Docker、WSL 虛擬磁碟。 |
 | [雲端工具](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L681) | 有限 | gcloud 記錄。Terraform 共用外掛只辨識。 |
 | [Elixir](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L704) | 有限 | Hex 快取。保留安裝的工具。 |
 | [Haskell](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/dev.ps1#L729) | 有限 | Stack 快照下的暫存檔。 |
@@ -75,7 +75,7 @@
 | [Windows 記錄](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/system.ps1#L23) | 另選 | 系統 WER、指定暫存和已輪替的 CBS 記錄。保留使用中的 CBS.log。 |
 | [MSI 記錄](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/system.ps1#L52) | 有限 | 已知暫存位置中至少 30 天的 MSI 記錄。與下載目錄的 MSI 套件分開。 |
 | [NVIDIA 安裝封存](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/system.ps1#L124) | 保留 | 識別預設驅動封存根，不判定整個目錄可回收。 |
-| [NVIDIA 更新檔](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/system.ps1#L216) | 保留 | 不移除 OTA 工作或已釘選檔案。 |
+| [NVIDIA 更新檔](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/system.ps1#L216) | 另選 | 第 20 階段可手選並核對兩份佇列、閒置及內容。釘選或無法確認的工作保留。 |
 | [傳遞最佳化](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/lib/clean/system.ps1#L356) | 系統管理 | 在系統維護盤點本機服務的已完成且未釘選快取。另經確認可開啟 Windows 儲存空間。不直接呼叫服務刪除快取。 |
 
 ### 專案產物
@@ -90,6 +90,6 @@
 
 ### 如何驗證
 
-依 [README 的封裝命令](README.md#封裝與發行) 產生全新代號的成品。核心與視窗測試使用測試樣本及替身。[命令列測試](tests/CommandChecks.ps1) 呼叫實際發佈檔。[隔離測試](lab/README.md) 使用新建虛擬機、同批 MSI、主程式與測試程式共用的組件，根據序列埠完整回執判定。真實測試與一般單元測試的證據分開保留。
+依 [README 的封裝命令](README.md#封裝與發行) 產生全新代號的成品。核心與視窗測試使用測試樣本及替身。[命令列測試](tests/CommandChecks.ps1) 呼叫實際發佈檔。[隔離測試](lab/README.md) 先核對已登記的客體，沿用現有虛擬機及映像。測試使用同批 MSI、ZIP 與清單，並核對主程式與測試程式共用的組件。正式驗收需要同批套件的單次完整序列回執。真實測試與一般單元測試的證據分開保留。
 
 Windows 操作契約可參照 [IFileOperation 旗標](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-setoperationflags)、[傳遞最佳化狀態](https://learn.microsoft.com/en-us/powershell/module/deliveryoptimization/get-deliveryoptimizationstatus?view=windowsserver2025-ps)、[Windows 儲存空間入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)、[Clear-DnsClientCache](https://learn.microsoft.com/en-us/powershell/module/dnsclient/clear-dnsclientcache?view=windowsserver2025-ps)、[Optimize-Volume](https://learn.microsoft.com/en-us/powershell/module/storage/optimize-volume?view=windowsserver2025-ps)、[Upgrade 表](https://learn.microsoft.com/en-us/windows/win32/msi/upgrade-table)與 [RemoveExistingProducts](https://learn.microsoft.com/en-us/windows/win32/msi/removeexistingproducts-action)。

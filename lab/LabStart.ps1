@@ -14,6 +14,12 @@ if ($system.Manufacturer -notlike 'VMware*' -or $system.Model -notlike 'VMware*'
     (Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True') -or
     (Get-Service -Name VMTools -ErrorAction SilentlyContinue)) { throw 'Not an isolated lab' }
 
+$os=Get-CimInstance Win32_OperatingSystem
+$tpm=Get-CimInstance -Namespace root\CIMV2\Security\MicrosoftTpm -ClassName Win32_Tpm
+if ($os.ProductType -ne 1 -or $os.BuildNumber -ne '26100' -or $os.Caption -notlike 'Microsoft Windows 11 Enterprise*' -or
+    !(Confirm-SecureBootUEFI) -or $tpm.SpecVersion -notlike '2.0*' -or !$tpm.IsEnabled_InitialValue) {
+    throw 'Not supported Windows 11 hardware'
+}
 $setup=!(Test-Path -LiteralPath "$PSScriptRoot\run.txt")
 $id=if ($setup) { 'setup' } else { [IO.File]::ReadAllText("$PSScriptRoot\run.txt") }
 if (!$setup -and $id -cnotmatch '^[0-9a-f]{32}$') { throw 'Bad run ID' }
