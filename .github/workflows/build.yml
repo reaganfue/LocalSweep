@@ -34,9 +34,11 @@ jobs:
           ./tests/ReleaseChecks.ps1
           ./tests/LabChecks.ps1
           ./tests/Win11Checks.ps1
+          ./tests/RetestChecks.ps1
           $options=@{}
           if ($env:SIGNER) { $options.SigningThumbprint=$env:SIGNER }
           ./Build.ps1 -Package -BuildId ci @options
+          ./tests/ConsistencyChecks.ps1 -App ./artifacts/build-ci/app/LocalSweep.exe -Library ./artifacts/build-ci/probe-compiled/bin/LocalSweep/release_win-x64/LocalSweep.dll
           ./packaging/Test-Release.ps1 -Directory ./artifacts/build-ci/release
           "release_dir=$((Resolve-Path -LiteralPath ./artifacts/build-ci/release).Path)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

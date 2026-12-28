@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$Supplement,
+    [switch]$Retest,
+    [ValidatePattern('\A[A-F0-9]{64}\z')][string]$RetestApprovalHash,
     [Parameter(Mandatory)][ValidatePattern('^LS[A-F0-9]{12}$')][string]$Machine,
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildId,
     [ValidatePattern('^[A-Za-z]:\\LocalSweepLab-[a-zA-Z0-9_-]+$')][string]$LabRoot
@@ -14,6 +16,27 @@ if ($LabRoot) {
     Confirm-ClientLab (Get-RegisteredLab) $LabRoot $Machine
     $work=Join-Path $LabRoot $Machine
 }
+if ($Retest) {
+    if (!$LabRoot -or !$RetestApprovalHash -or $Supplement) { throw 'A retest requires the registered lab and independent approval only' }
+    . "$workspace\packaging\Release.ps1"
+    . "$PSScriptRoot\Retest.ps1"
+    $build=Split-Path -Parent $release
+    $approval=Read-RetestApproval $build $RetestApprovalHash $Machine $BuildId
+    Assert-RetestHistory $work $approval
+    Assert-RetestSignatures $build $approval
+    $id=Read-RetestReservation $work $approval $RetestApprovalHash
+    Assert-LocalFile "$work\before-retest.vmx.backup"
+    if ((Get-FileHash -LiteralPath "$work\before-retest.vmx.backup").Hash -cne
+        (Get-FileHash -LiteralPath "$work\before-run.vmx.backup").Hash) { throw 'Unexpected pre-retest VMX' }
+    Assert-LocalFile "$work\$id.log"
+    $bytes=[IO.File]::ReadAllBytes("$work\$id.log")
+    $actual=(Get-FileHash -LiteralPath "$release\LocalSweep-1.0.1-win-x64.msi").Hash
+    $product=(Get-Content -LiteralPath "$release\manifest.json" -Raw | ConvertFrom-Json).productCode
+    Assert-RetestTranscript $bytes $Machine $id $actual $approval.batch $product
+    Write-Output "PASS $Machine $id Windows 11 / retest batch $($approval.batch) / receipt $work\$id.log"
+    return
+}
+if ($RetestApprovalHash) { throw 'Explicit retest mode required' }
 Assert-LocalFile "$work\attempt.lock"
 $attempt=[IO.File]::ReadAllText("$work\attempt.lock")
 if ($LabRoot) {

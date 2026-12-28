@@ -2,6 +2,7 @@
 # Keep the product identity stable for this release across repeat builds.
 $productCode = '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}'
 $upgradeCode = '{4B8F7ABC-02B2-428B-BC2C-267528845E81}'
+. "$PSScriptRoot\BuildInputs.ps1"
 $payload = [ordered]@{
     'LocalSweep.exe' = $null
     'D3DCompiler_47_cor3.dll' = 'A05F99734F7C4822FEFC12B367AF21FD0976ED6608752FB1E1E80B6ECE7ECBBB'
@@ -10,8 +11,8 @@ $payload = [ordered]@{
     'vcruntime140_cor3.dll' = 'D5E4D9A3E835FA679450145D6A7D94E36573A509317111904D9B3712C30D9066'
     'wpfgfx_cor3.dll' = '2DF695DA6DBC67E4C1EDCD61755401289821F8C53814F3C0B9BEB381229AF12C'
     'engine/analyze.exe' = '49D4363E4467EE784BC9F7AAA96CBBF62AECE4D87F34072FD00D049CF85EB85F'
-    'engine/LICENSE.txt' = (Get-FileHash -LiteralPath "$PSScriptRoot\..\engine\LICENSE.txt").Hash
-    'engine/NOTICE.txt' = (Get-FileHash -LiteralPath "$PSScriptRoot\..\engine\NOTICE.txt").Hash
+    'engine/LICENSE.txt' = Get-InputTextHash "$PSScriptRoot\..\engine\LICENSE.txt"
+    'engine/NOTICE.txt' = Get-InputTextHash "$PSScriptRoot\..\engine\NOTICE.txt"
 }
 
 function Assert-PackageDirectory([string]$Path, [switch]$AllowNew) {
