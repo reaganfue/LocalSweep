@@ -51,16 +51,25 @@ $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $env:DOTNET_CLI_HOME = Join-Path $tools 'home'
 $env:DOTNET_NOLOGO = '1'
 $dotnet = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
+$project='src/LocalSweep.csproj'
 $isolate=@()
 if ($Package) { $isolate=@('--artifacts-path',"$stage\compiled") }
 if ($Test) {
     & $dotnet run --project tests -c Release @isolate -- --ui
     if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)" }
 }
-& $dotnet publish src/LocalSweep.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None @isolate -o $publish
+if ($Package) {
+    . "$PSScriptRoot\packaging\BuildInputs.ps1"
+    Assert-BuildSdk $dotnet
+    New-BuildInputs $PSScriptRoot "$stage\inputs"
+    $project="$stage\inputs\src\LocalSweep.csproj"
+    $isolate=@('--artifacts-path',"$stage\product-compiled")
+}
+& $dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None @isolate -o $publish
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 if ($Package) {
     Invoke-ReleaseSigning "$publish\LocalSweep.exe"
+    Publish-CheckedProbe $dotnet "$stage\inputs" "$stage\probe-compiled" "$stage\probe" $publish
     $powershell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     & $powershell -NoProfile -STA -File .\tests\Smoke.ps1 -AppDirectory $publish
     if ($LASTEXITCODE -ne 0) { throw "Packaged GUI smoke failed" }

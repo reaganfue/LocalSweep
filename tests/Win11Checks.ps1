@@ -189,4 +189,53 @@ if (Get-Command Test-ClientReceipt -ErrorAction SilentlyContinue) {
 }
 $release=Get-Content "$base\packaging\Release.ps1" -Raw
 Expect 'publish guarded by signatures and Win11 batch receipt' ($release.Contains('Assert-ReleaseReadiness $root') -and $release.Contains('Test-ClientReceipt') -and $release.Contains('Get-AuthenticodeSignature'))
+# Feed the same synthetic bytes from an in-memory reservation to the lab and
+# to the publication gate. Substitute only the file inputs, never a receipt rule.
+& {
+    . "$base\lab\Retest.ps1"
+    $pin='A'*64
+    $approval=@{batch=$batch;approvedAt=1800000000;expires=1800000010;licensedUntil=1800000020}
+    $reservation=Read-RetestRecord "$run $pin $batch 1800000001 $('E'*64)" $approval $pin
+    $fixtureMsi=$msi
+    $fixtureRoot=Join-Path $base 'artifacts\fixture-only'
+    function Assert-ReleaseFiles($path,$digest) {
+        if ($path -cne $fixtureRoot -or $digest -cne $batch) { throw 'Wrong test batch' }
+    }
+    function Get-Content([string]$LiteralPath,[switch]$Raw) {
+        if ($LiteralPath -cne "$fixtureRoot\manifest.json") { throw 'Wrong test manifest' }
+        @{productCode=$code} | ConvertTo-Json
+    }
+    function Get-FileHash([string]$LiteralPath) {
+        if ($LiteralPath -cne "$fixtureRoot\LocalSweep-1.0.1-win-x64.msi") { throw 'Wrong test MSI' }
+        @{Hash=$fixtureMsi}
+    }
+    foreach ($separator in @("`n","`r`n")) {
+        $bytes=[Text.Encoding]::ASCII.GetBytes(($lines -join $separator)+$separator)
+        Assert-RetestTranscript $bytes $machine $reservation.id $msi $approval.batch $code
+        $refusal=''
+        try { Assert-ReleaseReadiness $fixtureRoot $batch ([Convert]::ToBase64String($bytes)) '' }
+        catch { $refusal=$_.Exception.Message }
+        Expect 'same raw 33-line bytes reach release signer check' ($refusal -ceq 'Release signer not configured')
+    }
+    # Publication infers its ID from the first line. The lab must also match the reservation.
+    $wrongId=[Text.Encoding]::ASCII.GetBytes(($lines -replace $run,$nextId) -join "`n")
+    $refusal=''
+    try { Assert-RetestTranscript $wrongId $machine $reservation.id $msi $approval.batch $code }
+    catch { $refusal=$_.Exception.Message }
+    Expect 'reject consistent ID different from reservation' ($refusal -like 'Incomplete or mismatched single retest*')
+    $mixed=$lines.Clone()
+    $mixed[1]=$mixed[1].Replace($run,$nextId)
+    foreach ($variant in @(($lines[0..31] -join "`n"),($mixed -join "`n"),
+            (($lines -replace $batch,('F'*64)) -join "`n"),(($previous+$stopped+$last) -join "`n"))) {
+        $bytes=[Text.Encoding]::ASCII.GetBytes($variant)
+        $refusal=''
+        try { Assert-RetestTranscript $bytes $machine $reservation.id $msi $approval.batch $code }
+        catch { $refusal=$_.Exception.Message }
+        Expect 'reject incomplete, changed or supplemental bytes at retest' ($refusal -like 'Incomplete or mismatched single retest*')
+        $refusal=''
+        try { Assert-ReleaseReadiness $fixtureRoot $batch ([Convert]::ToBase64String($bytes)) '' }
+        catch { $refusal=$_.Exception.Message }
+        Expect 'same bytes rejected before signer at release' ($refusal -ceq 'Different or incomplete Windows 11 test batch')
+    }
+}
 if ($failures) { throw "$failures Win11 requirements failed" }
