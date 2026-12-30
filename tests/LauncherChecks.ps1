@@ -11,18 +11,37 @@ try {
     $env:LOCALSWEEP_CHECK_ONLY='1'
     & {
         $calls=[Collections.Generic.List[string]]::new()
+        # Probe sharing with read access only. The launcher must keep all nine
+        # files open through dispatch and release them on every exit path.
+        $candidatePaths=@(Get-ChildItem -LiteralPath $expected -File -Recurse -Force).FullName
+        if ($candidatePaths.Count -ne 9) { throw 'Expected nine candidate files' }
+        function Assert-LauncherHandles([bool]$Held) {
+            foreach ($path in $candidatePaths) {
+                try {
+                    $probe=[IO.File]::Open($path,'Open','Read','None')
+                    $probe.Dispose()
+                } catch [IO.IOException] {
+                    if ($Held -and ($_.Exception.HResult -band 0xffff) -eq 32) { continue }
+                    throw
+                }
+                if ($Held) { throw "Verified file not held during dispatch: $path" }
+            }
+        }
         function Capture-LauncherStart([string]$FilePath,[string]$WorkingDirectory) {
             if ($args.Count -or $FilePath -cne "$expected\LocalSweep.exe" -or $WorkingDirectory -cne $expected) {
                 throw 'Expected GUI without CLI arguments in the verified app folder'
             }
+            Assert-LauncherHandles $true
             $calls.Add($FilePath)
         }
         Set-Alias -Name Start-Process -Value Capture-LauncherStart -Scope Local
         $null=& "$root\packaging\Launch.ps1"
         if ($calls.Count) { throw 'Check-only attempted GUI startup' }
+        Assert-LauncherHandles $false
         $env:LOCALSWEEP_CHECK_ONLY=$null
         & "$root\packaging\Launch.ps1"
         if ($calls.Count -ne 1) { throw 'Expected exactly one GUI invocation' }
+        Assert-LauncherHandles $false
         'PASS simulated GUI dispatch without arguments'
 
         # Change only the observed EXE hash. Do not modify the verified package.
@@ -38,7 +57,9 @@ try {
             $refused=$true
         }
         if (!$refused -or $calls.Count -ne 1) { throw 'Mismatched executable was not blocked' }
+        Assert-LauncherHandles $false
         'PASS reject a changed executable hash before dispatch'
+        'PASS hold nine files through dispatch and release on exit'
     }
 
     # A checkout without the approved package must not select the old root app.

@@ -27,19 +27,34 @@ finally { $inputStream.Dispose() }
 if ($hash -cne $digest) { throw 'manifest.json 與核准的候選版本不符。' }
 
 $package=[Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
-$files=@(Get-PackageFiles $app '1.0.1')
-if ($package.version -cne '1.0.1' -or $package.productCode -cne $productCode -or
-    $files.Count -ne 9 -or $package.files.Count -ne $files.Count) { throw '候選套件版本或檔案數量不符。' }
-foreach ($file in $files) {
-    $entry=@($package.files | Where-Object path -CEQ $file.path)
-    if ($entry.Count -ne 1 -or $entry[0].length -ne $file.length -or $entry[0].sha256 -cne $file.sha256) {
-        throw "候選套件檔案不符：$($file.path)"
+# Keep the same files open for shared reading only from validation through
+# process creation. Never open a linked engine directory or payload file.
+$null=Assert-PackageDirectory "$app\engine"
+$handles=[Collections.Generic.List[IO.FileStream]]::new()
+try {
+    foreach ($name in $payload.Keys) {
+        $item=Get-Item -LiteralPath (Join-Path $app $name) -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "候選套件必須使用一般檔案：$name"
+        }
+        $handles.Add([IO.File]::Open($item.FullName,'Open','Read','Read'))
     }
-}
+    $files=@(Get-PackageFiles $app '1.0.1')
+    if ($package.version -cne '1.0.1' -or $package.productCode -cne $productCode -or
+        $files.Count -ne 9 -or $package.files.Count -ne $files.Count) { throw '候選套件版本或檔案數量不符。' }
+    foreach ($file in $files) {
+        $entry=@($package.files | Where-Object path -CEQ $file.path)
+        if ($entry.Count -ne 1 -or $entry[0].length -ne $file.length -or $entry[0].sha256 -cne $file.sha256) {
+            throw "候選套件檔案不符：$($file.path)"
+        }
+    }
 
-$exe=Join-Path $app 'LocalSweep.exe'
-if ($env:LOCALSWEEP_CHECK_ONLY -ceq '1') {
-    Write-Output "PASS LocalSweep 1.0.1 - 9 files - $exe"
-    return
+    $exe=Join-Path $app 'LocalSweep.exe'
+    if ($env:LOCALSWEEP_CHECK_ONLY -ceq '1') {
+        Write-Output "PASS LocalSweep 1.0.1 - 9 files - $exe"
+        return
+    }
+    Start-Process -FilePath $exe -WorkingDirectory $app
+} finally {
+    foreach ($handle in $handles) { $handle.Dispose() }
 }
-Start-Process -FilePath $exe -WorkingDirectory $app
