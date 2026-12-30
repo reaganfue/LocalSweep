@@ -20,6 +20,18 @@ LocalSweep 1.0.1 候選版是 Windows 11 x64 的繁體中文磁碟分析與清�
 - **安裝版**　確認來源後執行 `LocalSweep-1.0.1-win-x64.msi`，會要求安裝權限。從 `%ProgramFiles%\LocalSweep\LocalSweep.exe` 啟動。要移除時先關閉程式，再到 Windows「已安裝的應用程式」選 LocalSweep。安裝版 1.0.1 使用新的產品碼，沿用 1.0.0 的升級碼。同版本重建不構成升級。
 - **首次使用**　先選一個資料夾做演練。縮小視窗時版面會一起縮放。文字過小可將視窗最大化。預設不儲存排除清單。勾選和復原憑據只在本次啟動期間有效。
 
+### 從專案根目錄啟動候選版
+
+雙擊 [LocalSweep.cmd](LocalSweep.cmd) 開啟圖形介面。啟動器會先核對 1.0.1 未簽章候選版的清單摘要與九個檔案。若有 `artifacts\build-v2201`，只檢查該版本。若無此目錄，則檢查 `artifacts\build-ci`。驗證失敗即停止，不會改開根目錄的 `app` 或自動建置、下載、安裝。
+
+剛取得原始碼時，請將已核對的 Windows build 候選套件中的 ZIP 解壓到 `artifacts\build-ci\app`，同批的 `manifest.json` 放在 `artifacts\build-ci\release`。也可在沒有 `build-ci` 的乾淨工作目錄執行 `pwsh -NoProfile -File .\Build.ps1 -Package -BuildId ci`。只有符合啟動器內核准摘要的套件才能啟動。
+
+在專案根目錄執行以下命令可只檢查檔案，成功時會顯示版本、檔案數量與目標路徑。
+
+```powershell
+cmd.exe /d /c "set LOCALSWEEP_CHECK_ONLY=1&& LocalSweep.cmd"
+```
+
 ## 第 19 至 22 階段
 
 | 從哪裡開始 | 可以做什麼 |
