@@ -34,7 +34,10 @@ void Check(string name, bool ok)
 }
 await ParityMaintenanceChecks.Run(basePath,Check);
 if(args.Contains("--parity-maintenance-only")) return failed==0 ? 0 : 1;
-await NodeCacheChecks.Run(Path.GetFullPath(Path.Combine("artifacts","node",Guid.NewGuid().ToString("N"))),Check);
+// Keep the full SHA-512 fixture below MAX_PATH even in the longer Actions checkout.
+var nodeRoot=Path.GetFullPath(Path.Combine("artifacts","node",Path.GetRandomFileName()));
+if(Path.Exists(nodeRoot)) throw new IOException("Node test directory already exists.");
+await NodeCacheChecks.Run(nodeRoot,Check);
 string[] Snapshot() => Directory.EnumerateFiles(basePath, "*", SearchOption.AllDirectories).Order()
     .Select(p => $"{p}|{File.GetCreationTimeUtc(p).Ticks}|{File.GetLastWriteTimeUtc(p).Ticks}|{Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p)))}").ToArray();
 var local = Folder("isolated");
