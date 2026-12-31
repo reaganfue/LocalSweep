@@ -100,7 +100,7 @@ public partial class SimulationPage : UserControl
         RunSimulation.IsEnabled=plan.Rows.Length>0;
         RunSimulation.Content=plan.CompletedAt==null ? "開始演練" : "重新演練";
         RunSimulation.ToolTip=RunSimulation.IsEnabled ? "重新核對所有勾選項目並產生唯讀報告。" : "請先在清理預覽勾選檔案。";
-        ReviewAction.Content=RunSimulation.IsEnabled ? "清理複核" : "清理預覽";
+        ReviewAction.Content=RunSimulation.IsEnabled ? "核對清單" : "清理預覽";
         RenderPolicy(true);
     }
 
@@ -156,6 +156,12 @@ public partial class SimulationPage : UserControl
         ShowNotice(notice);
     }
 
+    internal void ShowSkipped()
+    {
+        selected=2;
+        RenderPolicy(true);
+    }
+
     internal void ShowNotice(string? message)
     {
         if (plan==null) return;
@@ -163,7 +169,9 @@ public partial class SimulationPage : UserControl
         var option=plan.Options[selected];
         var report=plan.CompletedAt.HasValue;
         var state=report ? "演練報告" : "預估";
-        RunStatus.Text=(notice==null ? "" : notice+(report ? " 保留上次" : "  " ))+(plan.Rows.Length==0 ? "尚未勾選檔案" :
+        var prefix=notice!=null ? notice+(report ? " 保留上次" : "  ") :
+            report && option.Count==0 && plan.Rows.Length>0 ? "全部略過，未移動檔案。  " : "";
+        RunStatus.Text=prefix+(plan.Rows.Length==0 ? "尚未勾選檔案" :
             $"{state}  ·  {option.Policy.Name}  ·  {plan.AsOf.ToLocalTime():yyyy/MM/dd HH:mm:ss}");
         RunStatus.Foreground=report ? Brushes.Teal : (Brush)FindResource("Blue");
         var notes=new List<string>();

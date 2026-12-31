@@ -28,35 +28,49 @@ public partial class MainWindow
 
     private async void ConfirmCleanup(object sender,RoutedEventArgs e)
     {
-        if (archive.Warning!=null) { MessageBox.Show(this,archive.Warning,"無法清理");return; }
-        if (active!=null || OwnedWindows.Count!=0 || recycleBin==null || current!=Page.Simulation ||
-            chosenRoot==null || review.LastSimulation is not { } plan) return;
-        int index=Simulation.StrategyIndex;
-        var order=CleanupExecution.Prepare(review,chosenRoot,plan,index);
-        if (order==null) return;
+        if (review.LastSimulation is {} plan) await ConfirmPlan(plan,Simulation.StrategyIndex,Page.Simulation);
+    }
+
+    private bool ArchiveBlocksCleanup()
+    {
+        if (archive.Warning==null) return false;
+        MessageBox.Show(this,archive.Warning,"無法清理");
+        return true;
+    }
+
+    private bool ProtectedSelection(CleanupExecution order)
+    {
         var excluded=CleanupExclusions(review,FilesView.DuplicatePaths,null);
-        if (order.Items.Any(item=>excluded.Matches(item.File.Path)))
-        {
-            MessageBox.Show(this,"清單包含已排除或比對過的重複檔案。請取消勾選這些項目並重新演練。重複檔須在空間分析中指定保留檔後個別核對。","清單需要重新核對");
-            return;
-        }
-        if (new ConfirmWindow(order){Owner=this}.ShowDialog()!=true) return;
-        if (active!=null || current!=Page.Simulation || chosenRoot!=order.Root || plan!=review.LastSimulation ||
-            index!=Simulation.StrategyIndex || !IsVisible) return;
+        if (!order.Items.Any(item=>excluded.Matches(item.File.Path))) return false;
+        MessageBox.Show(this,"清單包含已排除或比對過的重複檔案。請取消勾選這些項目並重新演練。重複檔須在空間分析中指定保留檔後個別核對。","清單需要重新核對");
+        return true;
+    }
+
+    private async Task ConfirmPlan(CleanupPlan plan,int index,Page source)
+    {
+        if (!Available || current!=source || recycleBin==null || chosenRoot==null ||
+            AnalysisBlocksChanges() || ArchiveBlocksCleanup()) return;
+        var order=CleanupExecution.Prepare(review,chosenRoot,plan,index);
+        if (order==null || ProtectedSelection(order)) return;
+        bool quick=source==Page.Preview;
+        if (new ConfirmWindow(order,quick ? plan : null){Owner=this}.ShowDialog()!=true) return;
+        if (!Available || current!=source || chosenRoot!=order.Root || plan!=review.LastSimulation ||
+            (!quick && index!=Simulation.StrategyIndex) || AnalysisBlocksChanges() || ArchiveBlocksCleanup() ||
+            ProtectedSelection(order)) return;
         await Execute(order,recycleBin);
     }
 
     private async void ConfirmRestore(object sender,RoutedEventArgs e)
     {
-        if (active!=null || OwnedWindows.Count!=0 || recycleBin==null || current!=Page.History ||
-            History.Current is not { } report) return;
+        if (!Available || recycleBin==null || current!=Page.History ||
+            History.Current is not { } report || AnalysisBlocksChanges()) return;
         bool single=sender==History.RestoreOne;
         var selected=History.Selected;
         if (single && selected?.CanRestore!=true) return;
         var order=CleanupExecution.Restore(report,single ? selected : null);
         if (order==null || new ConfirmWindow(order){Owner=this}.ShowDialog()!=true) return;
-        if (active!=null || current!=Page.History || report!=History.Current || !IsVisible ||
-            (single && selected!=History.Selected)) return;
+        if (!Available || current!=Page.History || report!=History.Current ||
+            (single && selected!=History.Selected) || AnalysisBlocksChanges()) return;
         await Execute(order,recycleBin);
     }
 
@@ -73,6 +87,7 @@ public partial class MainWindow
 
     private async Task Execute(CleanupExecution order,IRecycleBin bin)
     {
+        if (!Available || AnalysisBlocksChanges()) return;
         using var stop=new CancellationTokenSource();
         using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(30));
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,timeout.Token);
@@ -99,6 +114,7 @@ public partial class MainWindow
             });
             await Dispatcher.Yield(DispatcherPriority.Background);
             // Check the live plan on the dispatcher before handing off the immutable batch.
+            if (AnalysisBlocksChanges() || (!order.Restoring && ArchiveBlocksCleanup())) return;
             Target.Text=order.Root;
             DeepMode.IsChecked=order.DeepScan;
             Target.CaretIndex=Target.Text.Length;

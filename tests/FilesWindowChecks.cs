@@ -21,6 +21,12 @@ internal static class FilesWindowChecks
     {
         var bin=new TestBin();
         var win=new MainWindow(new Scanner(),bin);
+        var failures=new List<string>();
+        void Check(bool ok,string label)
+        {
+            Console.WriteLine((ok ? "PASS " : "FAIL ")+label);
+            if(!ok) failures.Add(label);
+        }
         try
         {
             win.Show();
@@ -94,6 +100,8 @@ internal static class FilesWindowChecks
             await Wait();
             require(large.IsVisible && large.Items.Count==4 && Read("FileStatus").Contains("5 MiB"),
                 "L10 inclusive 1 MiB, exact recursive size");
+            Check(Read("LargeStatus").Contains("4 MiB") && Read("LargeStatus").Contains("最大") &&
+                Read("LargeStatus").Contains("可核對"),"UX1 large summary uses filtered bytes, largest and reviewable files");
             Enter("PathQuery","Archive");
             Enter("PathQuery","Trailer");
             Enter("PathQuery",@"相片\原圖");
@@ -191,6 +199,15 @@ internal static class FilesWindowChecks
             large.SelectedItem=large.Items.Cast<IndexedFile>().Single(f=>f.Path==third);
             require(filesPage.ReviewedTarget==null && !Get<Button>("ReviewSelected").IsEnabled,
                 "D19 large-file tab cannot bypass the keeper");
+            Enter("PathQuery",first);
+            await WaitForFilter();
+            large.SelectedIndex=0;
+            require(large.Items.Count==1 && filesPage.ReviewedTarget?.Path==first &&
+                Get<Button>("ReviewSelected").IsEnabled && Read("LargeStatus").Contains("已知重複檔 1 個") &&
+                !Read("LargeStatus").Contains("請至重複檔案核對"),
+                "UX1 filtered duplicate remains reviewable here once its keeper is chosen");
+            Enter("PathQuery","");
+            await WaitForFilter();
             Press("DupeTab");
             save("duplicates10",win);
             groups.SelectedIndex=1;
@@ -247,11 +264,17 @@ internal static class FilesWindowChecks
             Enter("FileRoot",root);
             Press("ScanFiles");
             click((Button)win.FindName("NavHome"));
-            click((Button)win.FindName("NavFiles"));
+            Check(filesPage.IsReading && !Get<Button>("CancelFiles").IsVisible &&
+                win.FilesNavLabel.Text.Contains("掃描") && !win.AppsView.Confirm.IsEnabled &&
+                !win.NavMaintenance.IsEnabled,"UX1 background scan is visible and blocks write actions");
             await Wait();
-            require(Read("FileStatus").Contains("取消") && map.Children.Count==0 &&
+            Check(!page.IsVisible && !filesPage.IsReading && win.AppsView.Confirm.IsEnabled &&
+                win.NavMaintenance.IsEnabled,"UX1 completion leaves navigation alone and releases write actions");
+            click((Button)win.FindName("NavFiles"));
+            win.UpdateLayout();
+            Check(Read("FileStatus").Contains("5 MiB") && map.Children.Count==5 &&
                 target.Text==root && bin.Calls.Count==0 && before.SequenceEqual(Snapshot()),
-                "L10 navigation cancels work, analysis keeps main target and files intact");
+                "UX1 navigation retains scan, analysis keeps main target and files intact");
             Press("LargeTab");
             Enter("PathQuery","");
             Press("Protection");
@@ -271,6 +294,155 @@ internal static class FilesWindowChecks
             }
             finally { ProtectedPaths.RemoveNoRead(photos); }
             await DuplicateGuardChecks.Threshold(photos,third,second,(name,ok)=>require(ok,name));
+
+            var keeperA=Seed(@"Batch\Keep\a.bin",128,1);
+            var keeperB=Seed(@"Batch\Keep\b.bin",64,2);
+            var copyA=Seed(@"Batch\CopyA.bin",128,1);
+            var copyB=Seed(@"Batch\CopyB.bin",64,2);
+            var excluded=Seed(@"Batch\Excluded.bin",64,2);
+            Seed(@"Batch\Display.vhdx",16,2);
+            var batch=Path.Combine(root,"Batch");
+            Enter("FileRoot",batch);
+            Press("DupeTab");
+            Enter("DupeMin","0");
+            bool earlyUnlock=false;
+            void CheckUnlock(object sender,DependencyPropertyChangedEventArgs args)
+            {
+                if((bool)args.NewValue && groups.Items.Count!=2) earlyUnlock=true;
+            }
+            filesPage.FileRoot.IsEnabledChanged+=CheckUnlock;
+            Press("ScanFiles");
+            click(win.NavHome);
+            await Wait();
+            filesPage.FileRoot.IsEnabledChanged-=CheckUnlock;
+            Check(!earlyUnlock && !page.IsVisible && groups.Items.Count==2 && Read("DupeStatus").Contains("256 B"),
+                "UX1 one duplicate scan continues through byte comparison without an unlock or navigation");
+            Check(Read("DupeStatus").Contains("僅盤點 1"),"UX1 duplicate summary counts metadata-only exclusions");
+            click(win.NavFiles);
+            win.UpdateLayout();
+            bool phaseCanceled=false;
+            void CancelCompare(string phase)
+            {
+                if(!phase.Contains("比對")) return;
+                phaseCanceled=filesPage.IsReading && !win.NavMaintenance.IsEnabled;
+                Press("CancelFiles");
+            }
+            filesPage.ActivityChanged+=CancelCompare;
+            Press("ScanFiles");
+            await Wait();
+            filesPage.ActivityChanged-=CancelCompare;
+            Check(phaseCanceled && groups.Items.Count==0 && Read("DupeStatus").Contains("取消") && large.Items.Count==6,
+                "UX1 explicit cancellation at phase boundary retains only the finished inventory");
+            // Independently exercise the existing inventory and comparison entry points.
+            Press("LargeTab");
+            Press("ScanFiles");
+            await Wait();
+            Check(Read("LargeStatus").Contains("可核對 5") && Read("LargeStatus").Contains("略過 1"),
+                "UX1 inventory-only models and disks are excluded from reviewable count");
+            Press("DupeTab");
+            Press("FindCopies");
+            await Wait();
+            if(groups.Items.Count==2)
+            {
+                click(win.NavPreview);
+                var add=win.Dispatcher.InvokeAsync(()=>
+                {
+                    var dialog=win.OwnedWindows.OfType<ExclusionsWindow>().Single();
+                    try {dialog.PathInput.Text=excluded;click(dialog.AddPath);}
+                    finally {dialog.Close();}
+                },System.Windows.Threading.DispatcherPriority.ContextIdle);
+                click(win.ManageExclusions);
+                await add;
+                click(win.NavFiles);
+                win.UpdateLayout();
+                Enter("PreferFolder",batch);
+                Press("PreferCopies");
+                Check(filesPage.ReviewedCopies.Length==0 && !filesPage.ReviewCopies.IsEnabled,
+                    "UX1 ambiguous preference never picks a keeper automatically");
+                Enter("PreferFolder",Path.GetDirectoryName(keeperA)!);
+                Press("PreferCopies");
+                Check(Read("DupeStatus").Contains("2 組") && Read("DupeStatus").Contains("256 B"),
+                    "UX1 folder preference keeps duplicate totals visible");
+                Check(filesPage.TryReviewedPath(keeperA,out var keep) && keep==null &&
+                    filesPage.TryReviewedPath(batch,out var ancestor) && ancestor==null &&
+                    filesPage.TryReviewedPath(excluded,out var blocked) && blocked==null,
+                    "UX1 keepers, ancestors and user exclusions remain protected");
+                Check(page.FindName("ReviewCopies") is Button {IsEnabled:true,IsVisible:true},
+                    "UX1 multiple copies can enter review together");
+                if(page.FindName("ReviewCopies") is Button {IsEnabled:true} review)
+                {
+                    var inspect=win.Dispatcher.InvokeAsync(async ()=>
+                    {
+                        var dialog=win.OwnedWindows.OfType<ExtendedWindow>().Single();
+                        try
+                        {
+                            for(int i=0;i<400 && !dialog.CloseAction.IsEnabled;i++) await Task.Delay(25);
+                            dialog.UpdateLayout();
+                            var shown=new List<string>();
+                            foreach(var item in dialog.Results.Items)
+                            {
+                                dialog.Results.SelectedItem=item;
+                                shown.Add(dialog.Detail.Text.Split('\n')[0]);
+                            }
+                            Check(shown.Order().SequenceEqual(new[]{copyA,copyB}.Order()) && !dialog.Review.IsEnabled,
+                                "UX1 review receives two unselected copies, no excluded files or keepers");
+                            save("batchPreview",dialog);
+                        }
+                        finally {dialog.Close();}
+                    },System.Windows.Threading.DispatcherPriority.ContextIdle);
+                    click(review);
+                    await await inspect;
+                }
+                Check(filesPage.TryReviewedPath(copyA,out var a) && a?.VerifyPair!=null &&
+                    a.VerifyPair(copyA,default) && !a.VerifyPair(copyB,default),
+                    "UX1 proof bound to one matching copy");
+                filesPage.TryReviewedPath(copyB,out var b);
+                if(a!=null && b!=null)
+                {
+                    var proofA=ScopeProof.Capture(a,new(),default);
+                    var proofB=ScopeProof.Capture(b,new(),default);
+                    File.AppendAllText(keeperA,"edited");
+                    Check(!proofA.At(copyA,true) && proofB.At(copyB,true) && File.Exists(keeperB) && bin.Calls.Count==0,
+                        "UX1 changed keeper invalidates exactly its own proof, no recycling");
+                }
+                else Check(false,"UX1 two independent copy proofs");
+                save("batchCopies",win);
+                Press("FindCopies");
+                click(win.NavPreview);
+                await Wait();
+                Check(groups.Items.Count==1 && !page.IsVisible,"UX1 explicit comparison retains surviving group in background");
+                click(win.NavFiles);
+                win.UpdateLayout();
+            }
+            else Check(false,"UX1 multi-group review requires duplicate scan results");
+            var many=Seed(@"Many\Keep\original.bin",8,12);
+            for(int i=0;i<130;i++) Seed($@"Many\copy{i:D3}.bin",8,12);
+            Enter("FileRoot",Path.Combine(root,"Many"));
+            Press("ScanFiles");
+            await Wait();
+            Enter("PreferFolder",Path.GetDirectoryName(many)!);
+            Press("PreferCopies");
+            var batchItems=filesPage.ReviewedCopies;
+            Check(batchItems.Length==128 && batchItems.All(t=>t.Path!=many && t.VerifyPair!=null) &&
+                Read("BatchStatus").Contains("略過 2") && Read("BatchStatus").Contains("128"),
+                "UX1 review caps 130 copies at 128 and reports skipped copies");
+            Enter("DupeMin","1");
+            Check(!filesPage.ReviewCopies.IsEnabled && filesPage.ReviewedCopies.Length==0 &&
+                filesPage.TryReviewedPath(many,out var held) && held==null,
+                "UX1 changed threshold invalidates all approvals while keeping protection");
+            Press("ScanFiles");
+            Enter("FileRoot",empty);
+            await Wait();
+            Check(groups.Items.Count==0 && large.Items.Count==0 && !Read("FileStatus").Contains("取消") &&
+                !Read("FileStatus").Contains("已掃描"),"UX1 invalidated request cannot publish progress or cancellation");
+            Enter("FileRoot",root);
+            Press("ScanFiles");
+            click(win.NavHome);
+            win.Close();
+            await Wait();
+            Check(!filesPage.IsReading && groups.Items.Count==0 && large.Items.Count==0 && bin.Calls.Count==0,
+                "UX1 closing from another page cancels analysis and prevents late publication");
+            require(failures.Count==0,"UX1 analysis and batch review "+string.Join(", ",failures));
         }
         finally { win.Close(); }
     }

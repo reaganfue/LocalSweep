@@ -41,21 +41,34 @@ public partial class MainWindow
 
     private async Task OpenExtended(TargetSpec[]? items=null,int mode=0,string? path=null)
     {
-        if(!Available) return;
-        string? reviewed=null;
-        if(items is [{Kind:ReviewKind.Analysis, Directory:false} file] &&
-            FilesView.TryReviewedPath(file.Path,out var paired))
+        if(!Available || AnalysisBlocksChanges()) return;
+        bool pairs=false;
+        if(items is {Length:>0} && items.Any(item=>item.Kind==ReviewKind.Analysis))
         {
-            if(paired==null) return;
-            items=[paired];
-            reviewed=paired.Path;
+            // Rebuild capabilities from the current group and keeper, never trust a supplied delegate.
+            if(items.Length>FilesPage.BatchLimit) return;
+            var checkedItems=new List<TargetSpec>();
+            foreach(var item in items)
+            {
+                if(item.Kind!=ReviewKind.Analysis) return;
+                if(FilesView.TryReviewedPath(item.Path,out var paired))
+                {
+                    if(item.Directory || paired is not { Directory:false,VerifyPair:not null }) return;
+                    checkedItems.Add(paired);
+                }
+                else if(items.Length>1 || item.VerifyPair!=null) return;
+            }
+            pairs=checkedItems.Count==items.Length;
+            if(pairs) items=checkedItems.ToArray();
         }
-        var protectedPaths=CleanupExclusions(review,FilesView.DuplicatePaths,reviewed);
+        // Fixed, file-only pairs cannot enumerate a parent or another group. Keep all user exclusions.
+        // Ordinary tools still need every known duplicate in their exclusion snapshot.
+        var protectedPaths=pairs ? review.CopyExclusions() : CleanupExclusions(review,FilesView.DuplicatePaths,null);
         var dialog=new ExtendedWindow(recycleBin!=null && archive.Warning==null,protectedPaths,
             path ?? (Target.Text.Length<=3 ? "" : Target.Text),path==null ? archive.Options.Projects : [],items,mode){Owner=this};
         if(dialog.ShowDialog()==true && dialog.Order is {} order && Available && recycleBin!=null && archive.Warning==null)
         {
-            FilesView.Stop();
+            if(AnalysisBlocksChanges()) return;
             await Execute(order,recycleBin);
         }
     }
@@ -70,7 +83,7 @@ public partial class MainWindow
 
     private async void AdvancedClick(object sender,RoutedEventArgs e)
     {
-        if(!Available) return;
+        if(!Available || AnalysisBlocksChanges()) return;
         var dialog=new AdvancedAppsWindow(recycleBin is WindowsRecycleBin && archive.Warning==null){Owner=this};
         bool residue=dialog.ShowDialog()==true;
         Remember("解除安裝",dialog.CompletedResults.Select(r=>new EventItem("",0,"解除安裝",r)));
@@ -81,9 +94,14 @@ public partial class MainWindow
     }
     private async void ReviewUsage(object sender,RoutedEventArgs e)
     {
-        if(!Available) return;
+        if(!Available || AnalysisBlocksChanges()) return;
         try
         {
+            if(current==Page.Files && sender==FilesView.ReviewCopies)
+            {
+                if(FilesView.ReviewedCopies is {Length:>0} copies) await OpenExtended(copies);
+                return;
+            }
             TargetSpec? spec=null;
             if(current==Page.Files) spec=FilesView.ReviewedTarget;
             if(current==Page.Analysis && UsageList.SelectedItem is Usage row && row.Status=="complete" &&
@@ -106,7 +124,7 @@ public partial class MainWindow
 
     private async void ToolClick(object sender,RoutedEventArgs e)
     {
-        if(!Available) return;
+        if(!Available || (sender!=NavStatus && AnalysisBlocksChanges())) return;
         try
         {
             if(sender==NavExtended) await OpenExtended();

@@ -3,12 +3,18 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cmd=Join-Path $root 'LocalSweep.cmd'
 if (!(Test-Path -LiteralPath $cmd -PathType Leaf)) { throw 'Missing repository root LocalSweep.cmd' }
-$build=if (Test-Path -LiteralPath "$root\artifacts\build-v2201") { 'build-v2201' } else { 'build-ci' }
+$build=if (Test-Path -LiteralPath "$root\artifacts\ux-ready") { 'ux-ready\artifacts\build-ci' }
+       elseif (Test-Path -LiteralPath "$root\artifacts\build-v2201") { 'build-v2201' } else { 'build-ci' }
 $expected="$root\artifacts\$build\app"
 $prior=$env:LOCALSWEEP_CHECK_ONLY
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $env:LOCALSWEEP_CHECK_ONLY='1'
+    $selected=@(& $cmd)
+    if ($LASTEXITCODE -or $selected.Count -ne 1 -or $selected[0] -cne "PASS LocalSweep 1.0.1 - 9 files - $expected\LocalSweep.exe") {
+        throw "Wrong root launcher target. Expected $expected\LocalSweep.exe, received $selected"
+    }
+    "PASS root launcher target $expected\LocalSweep.exe"
     & {
         $calls=[Collections.Generic.List[string]]::new()
         # Probe sharing with read access only. The launcher must keep all nine
@@ -84,6 +90,9 @@ try {
     $null=New-Item -ItemType Directory -Path "$bad\app"
     [IO.File]::WriteAllText("$bad\release\manifest.json",'{"version":"1.0.1","files":[]}')
     Assert-LauncherRefusal 'reject an untrusted manifest' 'manifest.json'
+
+    $null=New-Item -ItemType Directory -Path "$tmp\artifacts\ux-ready"
+    Assert-LauncherRefusal 'incomplete new GUI must not fall back to v2201' 'build-ci'
 
     $result=@(& $cmd)
     if ($LASTEXITCODE -or !($result -like 'PASS LocalSweep 1.0.1 - 9 files*')) {

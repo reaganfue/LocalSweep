@@ -193,7 +193,7 @@
                         Margin="8,0,0,0" Padding="12,9" IsEnabled="False" ToolTipService.ShowOnDisabled="True"/>
                 <Button Name="RunSimulation" Content="開始演練" DockPanel.Dock="Right" Style="{StaticResource Main}" VerticalAlignment="Center"
                         ToolTipService.ShowOnDisabled="True"/>
-                <Button Name="ReviewAction" Content="清理複核" DockPanel.Dock="Right" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="9,0"/>
+                <Button Name="ReviewAction" Content="核對清單" DockPanel.Dock="Right" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="9,0"/>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Name="RunStatus" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     <TextBlock Name="RunNote" Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"/>

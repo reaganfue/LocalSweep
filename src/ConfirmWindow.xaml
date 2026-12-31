@@ -13,6 +13,18 @@
             <TextBlock Name="Description" Style="{StaticResource Caption}" Margin="0,6,0,12" TextWrapping="Wrap"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom">
+            <Expander Name="Skipped" Visibility="Collapsed" Margin="0,8,0,0" Foreground="#804815">
+                <ListBox Name="SkippedFiles" MaxHeight="86" AutomationProperties.Name="略過的檔案及原因">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="8,4">
+                                <TextBlock Text="{Binding File.Path}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" Foreground="#804815"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Expander>
             <Border Background="#FFF2DB" CornerRadius="8" Margin="0,12,0,12" Padding="12,9">
                 <TextBlock Name="Warning" Foreground="#804815" TextWrapping="Wrap" LineHeight="21"/>
             </Border>

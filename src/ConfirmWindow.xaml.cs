@@ -5,12 +5,14 @@ namespace LocalSweep;
 public partial class ConfirmWindow : Window
 {
     private readonly CleanupExecution batch;
-    internal ConfirmWindow(CleanupExecution request)
+    private readonly bool quick;
+    internal ConfirmWindow(CleanupExecution request,CleanupPlan? quickPlan=null)
     {
         batch=request;
         InitializeComponent();
         Viewport.Fit(this);
         bool undo=request.Restoring;
+        quick=quickPlan!=null && !undo;
         Title=TitleText.Text=undo ? "確認復原至原位置" : "確認移至資源回收筒";
         Total.Text=Units.Format(request.Items.Sum(x=>x.File.Size));
         Description.Text=$"{request.Policy.Name}　·　共 {request.Items.Count:N0} 項　·　"+
@@ -36,12 +38,42 @@ public partial class ConfirmWindow : Window
             ExtraText.MaxWidth=470;
             Accept.ToolTip="請分別確認額外影響與本批檔案。";
         }
+        if (quickPlan!=null && !undo) ShowQuickPlan(quickPlan);
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         Loaded+=(_,_)=>Decline.Focus();
     }
 
-    private bool Ready => Acknowledge.IsChecked==true && (batch.ExtraCount==0 || ExtraConsent.IsChecked==true);
+    private void ShowQuickPlan(CleanupPlan plan)
+    {
+        var selected=plan.Options.Single(o=>o.Policy==batch.Policy);
+        var standard=plan.Options.Single(o=>o.Policy==CleanupPolicy.Standard);
+        bool deep=batch.Policy==CleanupPolicy.Deep;
+        var skipped=plan.Rows.Select(item=>new SimulationRow(item,selected)).Where(row=>!row.Included).ToArray();
+        Description.Text=$"已核對全部 {plan.Rows.Length:N0} 項（含篩選隱藏項目） · 回收 {selected.Count:N0} 項 · 略過 {skipped.Length:N0} 項（{Units.Format(plan.Total-selected.Bytes)}）\n"+
+            $"{batch.Policy.Name}：建立及修改都須超過 {batch.Policy.Days} 天，個別規則較嚴時依其限制。";
+        if (skipped.Length>0)
+        {
+            Skipped.Header=$"查看略過的 {skipped.Length:N0} 項與原因";
+            SkippedFiles.ItemsSource=skipped;
+            Skipped.Visibility=Visibility.Visible;
+        }
+        if (deep)
+        {
+            var additions=plan.Rows.Where(row=>row.SkipReason(standard.Policy,standard.Cutoff)!=null)
+                .Select(row=>row.File.Path).ToHashSet(StringComparer.Ordinal);
+            Files.ItemsSource=batch.Items.Select(item=>additions.Contains(item.File.Path)
+                ? item with {ImpactNote="僅深度清理納入　·　"+item.ImpactNote} : item).ToArray();
+            Warning.Text=$"深度清理比標準清理多納入 {selected.Count-standard.Count:N0} 項（{Units.Format(selected.Bytes-standard.Bytes)}）。"+
+                Warning.Text;
+        }
+        Acknowledge.Visibility=Visibility.Collapsed;
+        Accept.Content=deep ? "確認回收（深度清理）" : "確認回收";
+        Accept.ToolTip=batch.ExtraCount>0 ? "請先確認額外影響。" : "確認將清單所列的納入項目移至資源回收筒。";
+        Accept.IsEnabled=Ready;
+    }
+
+    private bool Ready => (quick || Acknowledge.IsChecked==true) && (batch.ExtraCount==0 || ExtraConsent.IsChecked==true);
 
     private void ConsentChanged(object sender,RoutedEventArgs e) => Accept.IsEnabled=Ready;
 

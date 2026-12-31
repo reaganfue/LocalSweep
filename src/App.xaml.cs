@@ -5,6 +5,13 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is [MaintenanceElevation.Switch,..])
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;
+            try { Shutdown(await MaintenanceElevation.RunOnceAsync(e.Args)); }
+            catch (Exception) { Shutdown(2); }
+            return;
+        }
         Invocation? request=null;
         if(e.Args.Length>0)
         {

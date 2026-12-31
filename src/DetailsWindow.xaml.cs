@@ -19,7 +19,7 @@ public partial class DetailsWindow : Window
         var rule = file.Rule;
         AccessNote.Text = file.AccessText+"　·　"+(file.Hold ?? (rule.Access switch
         {
-            RuleAccess.Recycle => "可加入清理複核。實際納入項目取決於策略和最後核對結果。",
+            RuleAccess.Recycle => "可勾選後按「清理所選」。實際納入項目取決於策略和最後核對結果。",
             RuleAccess.Confirm when rule.Group=="開發專案" => "清理前須另行確認。請關閉建置工具並確認可以重新產生。",
             RuleAccess.Confirm when rule.Group=="安裝檔" => "清理前須另行確認。請保留仍需離線使用的安裝檔。",
             RuleAccess.Confirm => "清理前須另行確認。重新編譯著色器可能讓遊戲或應用程式短暫卡頓。",

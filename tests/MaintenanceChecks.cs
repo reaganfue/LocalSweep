@@ -109,6 +109,51 @@ internal static class MaintenanceChecks
 
     internal static async Task RunWindows(Action<string,bool> check,Action<string,Window> save)
     {
+        var data=MaintenanceService.WindowPreview() with {Administrator=false,ExternalPower=true};
+        await CheckChannel(data,check);
+        var callsToUac=new List<string>();
+        var outcome=new TaskCompletionSource<MaintenanceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var general=new MaintenanceWindow(true,()=>data,(item,allowed,token)=>
+        {
+            callsToUac.Add(item.Id);
+            return outcome.Task;
+        });
+        try
+        {
+            using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            general.Show();
+            while (general.Tasks.Items.Count==0) await Task.Delay(20,timer.Token);
+            var dns=data.Items.Single(i=>i.Id=="dns");
+            var disk=data.Items.Single(i=>i.Id=="optimize") with {Blocked=null,Volume=null};
+            general.Tasks.SelectedItem=dns;
+            check("UX admin: standard user can request this DNS task without restarting",
+                general.Execute.IsEnabled && general.State.Text.Contains("管理員"));
+            general.UpdateLayout();
+            check("UX admin: visible shield and explicit action",
+                general.Shield.IsVisible && general.ActionLabel.Text.Contains("管理員"));
+            save("oneTask",general);
+            general.Execute.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            general.Execute.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            check("UX admin: one request despite repeated input",callsToUac is ["dns"] && !general.Tasks.IsEnabled);
+            outcome.SetResult(new("dns","Cancelled",null,"已取消授權，沒有執行。"));
+            while (!general.Tasks.IsEnabled) await Task.Delay(10,timer.Token);
+            check("UX admin: refusal stays on selection without retry",
+                general.CompletedResults is [{State:"Cancelled"}] && ReferenceEquals(general.Tasks.SelectedItem,dns) &&
+                general.Execute.IsEnabled && general.History.Text.Contains("取消授權") && callsToUac.Count==1);
+            general.Tasks.SelectedItem=data.Items.Single(i=>i.Id=="dism");
+            check("UX admin: advanced diagnostic offers only the selected elevation",
+                general.Execute.IsEnabled && general.ActionLabel.Text.Contains("診斷") &&
+                MaintenanceService.WindowRestriction((MaintenanceItem)general.Tasks.SelectedItem,false,data)!=null);
+            var trim=disk with { Id="retrim-Q",Volume=@"\\?\Volume"+Guid.NewGuid().ToString("B")+@"\" };
+            general.Tasks.ItemsSource=new[]{dns,disk,trim};
+            general.Tasks.SelectedItem=trim;
+            check("UX admin: elevation must retain power and disk requirements",
+                general.Execute.IsEnabled && general.State.Text.Contains("外接電源") && general.State.Text.Contains("健康磁碟"));
+            general.Tasks.SelectedItem=disk;
+            check("UX admin: volume failure remains explicit and cannot trigger UAC",
+                !general.Execute.IsEnabled && general.Restriction.Text.Contains("磁碟身分"));
+        }
+        finally { general.Close(); }
         using var source=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var maintenance=new MaintenanceWindow(false) {Width=590,Height=445};
         try
@@ -154,5 +199,70 @@ internal static class MaintenanceChecks
         }
         finally { status.Close(); }
         check("S17 close stops active generation",calls.All(t=>t.IsCancellationRequested));
+    }
+
+    private static async Task CheckChannel(MaintenancePreview data,Action<string,bool> check)
+    {
+        var ticket=Guid.NewGuid();
+        var disk=data.Items.Single(i=>i.Id=="optimize") with {Blocked=null,Volume=@"\\?\Volume"+Guid.NewGuid().ToString("B")+@"\"};
+        var dns=data.Items.Single(i=>i.Id=="dns");
+        var info=MaintenanceElevation.LaunchInfo(Path.Combine(AppContext.BaseDirectory,"LocalSweep.exe"),disk,ticket);
+        var args=info.ArgumentList.ToArray();
+        var request=MaintenanceElevation.Parse(args)!;
+        check("UX admin: fixed self launch with one volume",info.UseShellExecute && info.Verb=="runas" &&
+            info.WorkingDirectory==Environment.SystemDirectory && args.Length==5 && request.Volume==disk.Volume &&
+            request.Id==disk.Id && request.Parent==Environment.ProcessId && request.Ticket==ticket);
+        check("UX admin: invalid arguments rejected",MaintenanceElevation.Parse([..args,"extra"])==null &&
+            new[]{"dns","startup","retrim-D;exit","retrim-d","unknown"}.All(id=>
+                MaintenanceElevation.Parse([args[0],id,..args.Skip(2)])==null) &&
+            !MaintenanceElevation.Supports(disk with { Volume="not a volume" }));
+        var elevated=data with {Administrator=true,Items=[disk]};
+        check("UX admin: child matches fresh rights, drive and power",MaintenanceElevation.Match(request,elevated)==disk &&
+            MaintenanceElevation.Match(request,elevated with {Administrator=false})==null &&
+            MaintenanceElevation.Match(request,elevated with {ExternalPower=false})==null &&
+            MaintenanceElevation.Match(request with {Volume=null},elevated)==null &&
+            MaintenanceElevation.Match(request,elevated with {Items=[disk with {Blocked="blocked"}]})==null);
+        check("UX admin: read-only call never starts elevation",
+            (await MaintenanceService.RunElevatedAsync(dns,false,default)).State=="Blocked");
+
+        async Task<string> Exchange(bool accept,MaintenanceResult? result,bool wrongPeer=false)
+        {
+            using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var host=MaintenanceElevation.Open(ticket);
+            using var peer=MaintenanceElevation.Client(ticket);
+            await Task.WhenAll(host.WaitForConnectionAsync(timer.Token),peer.ConnectAsync(timer.Token));
+            var receipt=MaintenanceElevation.ReceiveAsync(host,wrongPeer ? -1 : Environment.ProcessId,"dns",timer.Token);
+            if (!wrongPeer)
+            {
+                await peer.WriteAsync(new byte[]{accept ? (byte)1 : (byte)0},timer.Token);
+                if (accept)
+                {
+                    var permit=new byte[1];
+                    await peer.ReadExactlyAsync(permit,timer.Token);
+                    if (permit[0]!=1) throw new InvalidDataException("Unexpected permit");
+                }
+                if (result!=null) await MaintenanceElevation.RespondAsync(peer,result,timer.Token);
+                else peer.Close();
+            }
+            return (await receipt).State;
+        }
+        var success=MaintenanceCommand.Parse("dns","dns:4:0");
+        using (var timer=new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+        using (var host=MaintenanceElevation.Open(ticket))
+        using (var peer=MaintenanceElevation.Client(ticket))
+        {
+            await Task.WhenAll(host.WaitForConnectionAsync(timer.Token),peer.ConnectAsync(timer.Token));
+            bool opened=false;
+            Action<Window> onShown=dialog=>{ opened=dialog.IsVisible; host.Close(); };
+            check("UX admin: closing the parent connection must dismiss the elevated prompt",
+                !MaintenanceElevation.Ask(dns,peer,timer.Token,onShown) && opened && !timer.IsCancellationRequested);
+        }
+        check("UX admin: local pipe checks peer, consent and result",
+            await Exchange(true,success)=="Completed" && await Exchange(false,success)=="Blocked" &&
+            await Exchange(false,new("dns","Cancelled",null,"取消"))=="Cancelled" &&
+            await Exchange(false,null,true)=="Blocked");
+        check("UX admin: disconnected or inconsistent receipts never imply success",
+            await Exchange(true,null)=="Unknown" && await Exchange(true,success with {Id="arp"})=="Unknown" &&
+            await Exchange(true,success with {Evidence=""})=="Unknown");
     }
 }
