@@ -16,6 +16,11 @@ public partial class MaintenanceWindow : Window
     private MaintenancePreview? preview;
     private CancellationTokenSource? running;
     private bool closed,loading;
+    private bool caches;
+    // WPF tracks selected records by hash. Keep mutable checks out of the record.
+    private readonly HashSet<string> checkedIds=new(StringComparer.Ordinal);
+    internal Exclusions? CacheExclusions { get; init; }
+    internal Func<string,bool>? ConfirmBatch { get; init; }
 
     public MaintenanceWindow(bool allowChanges) :
         this(allowChanges,MaintenanceService.WindowPreview,MaintenanceService.RunElevatedAsync) { }
@@ -34,6 +39,13 @@ public partial class MaintenanceWindow : Window
     }
 
     private void RefreshClick(object sender,RoutedEventArgs e) => Reload();
+    private void CacheModeClick(object sender,RoutedEventArgs e)
+    {
+        if (running!=null || loading) return;
+        caches=!caches;
+        CacheOptions.Content=caches ? "返回系統維護" : "進階快取";
+        Reload();
+    }
     private void SelectionChanged(object sender,SelectionChangedEventArgs e) => ShowSelection();
     private void CloseClick(object sender,RoutedEventArgs e) => Close();
     private void StorageClick(object sender,RoutedEventArgs e)
@@ -54,7 +66,8 @@ public partial class MaintenanceWindow : Window
     {
         if (loading || running!=null) return;
         loading=true;
-        Refresh.IsEnabled=Tasks.IsEnabled=Execute.IsEnabled=false;
+        checkedIds.Clear();
+        CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=Execute.IsEnabled=RunBatch.IsEnabled=false;
         var previous=(Tasks.SelectedItem as MaintenanceItem)?.Id;
         State.Text="正在讀取權限及磁碟資料…";
         try
@@ -62,7 +75,8 @@ public partial class MaintenanceWindow : Window
             var data=await Task.Run(read);
             if (closed) return;
             preview=data;
-            Summary.Text=allowChanges ? "選一項查看影響。進階工作可在這裡單獨授權。" : "唯讀模式僅提供目前權限可用的診斷。";
+            Summary.Text=caches ? "僅限單項。快取不會移至資源回收筒，每次清除都需要確認。" :
+                allowChanges ? "點選查看單項，或勾選多項依序執行。進階工作逐項授權。" : "唯讀模式僅提供目前權限可用的診斷。";
             Conditions.Text=(allowChanges ? "標準模式" : "唯讀模式")+"   ·   "+
                 (data.Administrator ? "系統管理員" : "一般權限")+"   ·   "+
                 (data.ExternalPower switch { true=>"外接電源",false=>"電池供電",_=>"電源不明" })+
@@ -72,11 +86,13 @@ public partial class MaintenanceWindow : Window
             Health.Text=$"可用記憶體 {Size(data.AvailableMemoryBytes)} / {Size(data.TotalMemoryBytes)}    ·    "+
                 $"系統磁碟可用 {Size(drive?.FreeBytes)} / {Size(drive?.TotalBytes)}"+
                 (data.Warnings.Length==0 ? "" : "   ·   部分磁碟無法讀取");
-            var view=new ListCollectionView(data.Items.ToList());
+            var items=caches ? OwnerCache.Choices() : data.Items.ToArray();
+            var view=new ListCollectionView(items.ToList());
             view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(MaintenanceItem.Section)));
+            Tasks.UnselectAll();
             Tasks.ItemsSource=view;
-            Tasks.SelectedItem=data.Items.FirstOrDefault(i=>i.Id==previous) ?? data.Items.FirstOrDefault();
-            Tasks.ScrollIntoView(Tasks.SelectedItem);
+            if(!caches) Tasks.SelectedItem=items.FirstOrDefault(i=>i.Id==previous) ?? items.FirstOrDefault();
+            if(Tasks.SelectedItem!=null) Tasks.ScrollIntoView(Tasks.SelectedItem);
         }
         catch (Exception ex)
         {
@@ -89,23 +105,54 @@ public partial class MaintenanceWindow : Window
         finally
         {
             loading=false;
-            Refresh.IsEnabled=Tasks.IsEnabled=true;
+            CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=true;
             ShowSelection();
         }
     }
 
     private string? Blocked(MaintenanceItem item) => preview==null ? "尚未讀取環境。" :
-        MaintenanceService.WindowRestriction(item,allowChanges,preview);
+        MaintenanceService.WindowRestriction(item,allowChanges,preview) ??
+        (OwnerCache.IsOwner(item.Id) ? OwnerCache.Restriction(item.Id,CacheExclusions,preview.Administrator) : null);
+
+    private MaintenanceItem[] CheckedTasks()=> Tasks.Items.Cast<MaintenanceItem>()
+        .Where(i=>checkedIds.Contains(i.Id) && i.CanBatch).ToArray();
+
+    private void BatchCheckLoaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is CheckBox {DataContext:MaintenanceItem item} box)
+            box.IsChecked=checkedIds.Contains(item.Id);
+    }
+
+    private void BatchSelection(object sender,RoutedEventArgs e)
+    {
+        if(sender is CheckBox {DataContext:MaintenanceItem item} box && item.CanBatch && !caches && !loading && running==null)
+        {
+            if(box.IsChecked==true) checkedIds.Add(item.Id);
+            else checkedIds.Remove(item.Id);
+            Tasks.SelectedItem=item;
+            ShowSelection();
+        }
+    }
 
     private void ShowSelection()
     {
         if (running!=null || loading || closed) return;
+        var batch=CheckedTasks();
+        RunBatch.Visibility=batch.Length!=0 ? Visibility.Visible : Visibility.Collapsed;
+        RunBatch.Content=$"依序執行 {batch.Length} 項…";
+        RunBatch.IsEnabled=batch.Length!=0 && batch.All(i=>Blocked(i)==null);
+        Execute.Visibility=batch.Length==0 ? Visibility.Visible : Visibility.Collapsed;
         Storage.Visibility=allowChanges && Tasks.SelectedItem is MaintenanceItem {Id:"delivery"} ?
             Visibility.Visible : Visibility.Collapsed;
-        if (Tasks.SelectedItem is not MaintenanceItem item)
+        if (Tasks.SelectedIndex<0 || Tasks.SelectedItem is not MaintenanceItem item || !Tasks.Items.Contains(item))
         {
             Execute.IsEnabled=false;
-            State.Text="請先選取工作。";
+            Heading.Text=caches ? "選擇要管理的快取" : "工作預覽";
+            Impact.Text=caches ? "由原工具或 Windows 服務清除，無法復原。這裡的工作不會加入批次。" : "";
+            Operation.Text=Restriction.Text="";
+            Shield.Visibility=Visibility.Collapsed;
+            ActionLabel.Text=caches ? "核對快取…" : "開始診斷…";
+            State.Text="請先選取一項工作。";
             return;
         }
         Heading.Text=item.Name;
@@ -115,13 +162,20 @@ public partial class MaintenanceWindow : Window
         var block=Blocked(item);
         bool elevate=block==null && item.Admin && preview?.Administrator==false;
         Shield.Visibility=elevate ? Visibility.Visible : Visibility.Collapsed;
-        ActionLabel.Text=elevate ? "以管理員身分"+(item.Changes ? "執行…" : "診斷…") :
+        ActionLabel.Text=caches ? (elevate ? "授權並核對快取…" : "核對快取…") :
+            elevate ? "以管理員身分"+(item.Changes ? "執行…" : "診斷…") :
             item.Changes ? "確認變更…" : "開始診斷…";
         AutomationProperties.SetName(Execute,ActionLabel.Text+" "+item.Name);
         Restriction.Text=block ?? (item.Changes ? "此操作無法在這裡復原。停止等待不會中斷系統工作。" : "只檢查狀態，不會變更系統。");
         Execute.IsEnabled=block==null;
         State.Text=block ?? (elevate ? (item.NeedsPower ? "需外接電源及健康磁碟。": "")+
             "Windows 將要求管理員權限。授權只適用於這一項，確認後才執行。" : item.Requirements);
+        if(batch.Length>0)
+        {
+            var denied=batch.FirstOrDefault(i=>Blocked(i)!=null);
+            State.Text=denied==null ? $"已勾選 {batch.Length} 項，取消勾選可回到單項。執行中斷即停止後續工作。" :
+                denied.Name+"："+Blocked(denied);
+        }
     }
 
     internal static string Confirmation(MaintenanceItem item) =>
@@ -130,26 +184,57 @@ public partial class MaintenanceWindow : Window
 
     private async void RunClick(object sender,RoutedEventArgs e)
     {
-        if (running!=null || loading || Tasks.SelectedItem is not MaintenanceItem item || Blocked(item)!=null) return;
+        if (running!=null || loading || CheckedTasks().Length>0 || Tasks.SelectedIndex<0 ||
+            Tasks.SelectedItem is not MaintenanceItem item || !Tasks.Items.Contains(item) ||
+            caches!=OwnerCache.IsOwner(item.Id) || Blocked(item)!=null) return;
         bool elevate=item.Admin && preview?.Administrator==false;
-        if (!elevate && MessageBox.Show(this,Confirmation(item),"確認系統維護",MessageBoxButton.YesNo,
+        if (!caches && !elevate && MessageBox.Show(this,Confirmation(item),"確認系統維護",MessageBoxButton.YesNo,
             item.Changes ? MessageBoxImage.Warning : MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)
         {
             State.Text="已取消確認，沒有執行。";
             return;
         }
+        await RunWork([item],false);
+    }
+
+    private async void BatchClick(object sender,RoutedEventArgs e)
+    {
+        if (running!=null || loading || caches) return;
+        var batch=CheckedTasks();
+        if(batch.Length==0 || batch.Any(i=>Blocked(i)!=null)) return;
+        string message=string.Join("\n\n",batch.Select(i=>i.Name+" · "+i.Requirements+"\n"+i.Impact))+
+            "\n\n依此順序執行。系統變更無法復原，停止不會撤回已送出的工作。";
+        bool confirmed=ConfirmBatch?.Invoke(message) ?? (MessageBox.Show(this,message,"確認執行勾選項目",
+            MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes);
+        if(!confirmed) { State.Text="已取消確認，沒有執行。"; return; }
+        await RunWork(batch,true);
+    }
+
+    private async Task RunWork(MaintenanceItem[] plan,bool batch)
+    {
         using var source=new CancellationTokenSource();
         running=source;
         Storage.Visibility=Visibility.Collapsed;
-        Execute.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=false;
+        RunBatch.Visibility=Visibility.Collapsed;
+        Execute.IsEnabled=CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=false;
         Cancel.Visibility=Visibility.Visible;
         Cancel.IsEnabled=true;
-        Cancel.Content=elevate || item.Changes ? "停止等待" : "取消診斷";
-        State.Text=(elevate ? "等候 Windows 授權與執行結果 · " : "執行中 · ")+item.Name;
-        try
+        Cancel.Content=batch ? "停止批次" : plan[0].Admin || plan[0].Changes ? "停止等待" : "取消診斷";
+        int index=0;
+        async Task<MaintenanceResult> Send(MaintenanceItem item,CancellationToken token)
         {
-            var result=elevate ? await request(item,allowChanges,source.Token) :
-                await MaintenanceService.RunSelectedAsync(item.Id,item.Volume,allowChanges,true,source.Token);
+            if(Blocked(item) is {} block) return new(item.Id,"Blocked",null,block);
+            bool elevate=item.Admin && preview?.Administrator==false;
+            State.Text=$"{++index} / {plan.Length}　"+(elevate ? "等候 Windows 授權 · " : "執行中 · ")+item.Name;
+            if(elevate) return await request(item,allowChanges,token);
+            if(OwnerCache.IsOwner(item.Id))
+                return await MaintenanceService.RunCacheAsync(item.Id,CacheExclusions,allowChanges,
+                    prompt=>MessageBox.Show(this,Confirmation(prompt),"確認永久清除快取",
+                        MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes,token);
+            return await MaintenanceService.RunSelectedAsync(item.Id,item.Volume,allowChanges,true,token);
+        }
+        void Record(MaintenanceItem item,MaintenanceResult result)
+        {
             results.Add(result);
             var label=result.State switch
             {
@@ -159,11 +244,21 @@ public partial class MaintenanceWindow : Window
             History.Text=text+(results.Count>1 ? "\n\n"+History.Text : "");
             History.ScrollToHome();
         }
+        try
+        {
+            if(batch) await MaintenanceBatch.RunAsync(plan,Send,Record,source.Token);
+            else Record(plan[0],await Send(plan[0],source.Token));
+        }
         finally
         {
             running=null;
             Cancel.Visibility=Visibility.Collapsed;
-            Refresh.IsEnabled=Tasks.IsEnabled=true;
+            CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=true;
+            if(batch)
+            {
+                checkedIds.Clear();
+                Tasks.Items.Refresh();
+            }
             ShowSelection();
         }
     }

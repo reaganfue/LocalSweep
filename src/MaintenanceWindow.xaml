@@ -20,6 +20,8 @@
         <DockPanel DockPanel.Dock="Top" Margin="6,0,6,9">
             <Button DockPanel.Dock="Right" Content="關閉" Click="CloseClick" Margin="8,0,0,0"/>
             <Button DockPanel.Dock="Right" x:Name="Refresh" Content="重新整理" Style="{StaticResource Outline}" Click="RefreshClick"/>
+            <Button DockPanel.Dock="Right" x:Name="CacheOptions" Content="進階快取" Style="{StaticResource Outline}"
+                    Margin="0,0,8,0" Click="CacheModeClick" ToolTip="不可復原的快取操作，與批次工作分開"/>
             <StackPanel>
                 <TextBlock Text="系統維護" FontSize="23" FontWeight="Bold"/>
                 <TextBlock x:Name="Summary" Style="{StaticResource Caption}" Text="正在檢查本機條件…" TextWrapping="Wrap"/>
@@ -43,13 +45,16 @@
                 </Button>
                 <Button DockPanel.Dock="Right" x:Name="Cancel" Content="停止等待" Style="{StaticResource Outline}"
                         Visibility="Collapsed" Click="CancelClick" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <Button DockPanel.Dock="Right" x:Name="RunBatch" Content="執行勾選項目" Style="{StaticResource Main}"
+                        Visibility="Collapsed" Click="BatchClick" VerticalAlignment="Center" Margin="12,0,0,0"/>
                 <TextBlock x:Name="State" Text="請先選取一項工作" TextWrapping="Wrap"/>
             </DockPanel>
         </Border>
         <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="2*" MaxWidth="310"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
             <Border Style="{StaticResource Panel}" Padding="4">
-                <ListBox x:Name="Tasks" SelectionChanged="SelectionChanged" AutomationProperties.Name="選擇一項維護操作"
+                <ListBox x:Name="Tasks" SelectionChanged="SelectionChanged" IsSynchronizedWithCurrentItem="False"
+                         AutomationProperties.Name="選取或勾選維護操作"
                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.PanningMode="VerticalOnly">
                     <ListBox.GroupStyle>
@@ -63,9 +68,22 @@
                     </ListBox.GroupStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Margin="11,7" ToolTip="{Binding Impact}">
+                            <DockPanel Margin="9,7" ToolTip="{Binding Impact}">
+                                <CheckBox Loaded="BatchCheckLoaded" VerticalAlignment="Center"
+                                          Click="BatchSelection" Margin="0,0,8,0" AutomationProperties.Name="{Binding Name}"
+                                          ToolTip="加入批次，仍會逐項核對權限及執行條件">
+                                    <CheckBox.Style>
+                                        <Style TargetType="CheckBox">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CanBatch}" Value="False">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </CheckBox.Style>
+                                </CheckBox>
                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                            </StackPanel>
+                            </DockPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

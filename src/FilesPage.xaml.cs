@@ -45,12 +45,16 @@ public partial class FilesPage : UserControl
     private int generation;
     private bool comparing;
     private Exclusions excluded=new();
+    private bool handlingFiles;
+    private string? actionMessage;
+    internal AnalysisFileActions FileActions {get;set;}=AnalysisFileActions.Windows;
     internal Func<bool>? CanStart {get;set;}
     internal event Action<string>? ActivityChanged;
     internal const int BatchLimit=128;
     private TargetSpec[] pairs=[];
     private string comparisonSummary="";
-    internal TargetSpec[] ReviewedCopies=>active==null && DupePane.IsVisible ? pairs.ToArray() : [];
+    internal TargetSpec[] ReviewedCopies=>active==null && DupePane.IsVisible && CopyList.SelectedItems.Count<=1
+        ? pairs.ToArray() : [];
     private bool initialized;
     private readonly Stack<string> parents=new();
     private Dictionary<string,(IndexedFile File,GroupLine Line)> membership=new(StringComparer.Ordinal);
@@ -68,8 +72,13 @@ public partial class FilesPage : UserControl
             if(active!=null) { generation++;CancelOperation(); }
             ResetComparison();
         };
-        LargeList.SelectionChanged+=(_,_)=>RefreshActions();
-        CopyList.SelectionChanged+=(_,_)=>RefreshActions();
+        LargeList.SelectionChanged+=SelectionChanged;
+        CopyList.SelectionChanged+=SelectionChanged;
+        IsVisibleChanged+=(_,_)=>
+        {
+            if(!IsVisible && handlingFiles) CancelOperation();
+            RefreshActions();
+        };
         PreferFolder.TextChanged+=(_,_)=>RefreshActions();
         NoReadRoots.SelectionChanged+=(_,_)=>RefreshActions();
         NoReadRoots.ItemsSource=ProtectedPaths.NoReadRoots;
@@ -82,6 +91,7 @@ public partial class FilesPage : UserControl
         if(exclusions!=null && !excluded.Entries.SequenceEqual(exclusions.Entries))
         {
             excluded=exclusions;
+            CopyList.UnselectAll();
             RefreshLarge();
             RefreshBatch();
         }
@@ -102,7 +112,7 @@ public partial class FilesPage : UserControl
         if (active is not { IsCancellationRequested:false }) return;
         active.Cancel();
         CancelFiles.IsEnabled=false;
-        var status=comparing ? DupeStatus : FileStatus;
+        var status=handlingFiles ? ActionStatus : comparing ? DupeStatus : FileStatus;
         status.Text="正在取消，等待目前的讀取結束…";
         ActivityChanged?.Invoke("·停止");
     }
@@ -136,6 +146,8 @@ public partial class FilesPage : UserControl
 
     private void SwitchTab(object sender,RoutedEventArgs e)
     {
+        if(active!=null) return;
+        actionMessage=null;
         foreach (var tab in new[]{LargeTab,DupeTab,MapTab}) tab.Tag=tab==sender ? "active" : null;
         LargePane.Visibility=Visible(sender==LargeTab);
         DupePane.Visibility=Visible(sender==DupeTab);
@@ -152,8 +164,9 @@ public partial class FilesPage : UserControl
                n<=long.MaxValue/mib ? n*mib : null;
     }
 
-    internal IndexedFile? ReviewedFile => active!=null || filtering!=null ? null :
-        (LargePane.IsVisible ? LargeList.SelectedItem : DupePane.IsVisible ? CopyList.SelectedItem : null) as IndexedFile;
+    private ListBox? ActiveList=>LargePane.IsVisible ? LargeList : DupePane.IsVisible ? CopyList : null;
+    internal IndexedFile? ReviewedFile => active==null && filtering==null && ActiveList is {SelectedItems.Count:1} list
+        ? list.SelectedItem as IndexedFile : null;
     internal TargetSpec? ReviewedTarget
     {
         get
@@ -210,7 +223,8 @@ public partial class FilesPage : UserControl
 
     private void KeepClick(object sender,RoutedEventArgs e)
     {
-        if(active!=null || CopyList.SelectedItem is not IndexedFile file || !membership.TryGetValue(file.Path,out var match)) return;
+        if(active!=null || DupePane.Visibility!=Visibility.Visible || CopyList.SelectedItems.Count!=1 ||
+            CopyList.SelectedItem is not IndexedFile file || !membership.TryGetValue(file.Path,out var match)) return;
         match.Line.Keep=file;
         RefreshBatch();
         RefreshActions();
@@ -218,7 +232,7 @@ public partial class FilesPage : UserControl
 
     private void PreferClick(object sender,RoutedEventArgs e)
     {
-        if(active!=null) return;
+        if(active!=null || CopyList.SelectedItems.Count>1) return;
         var paths=new Exclusions();
         if(paths.Add(PreferFolder.Text) is {} error)
         {
@@ -261,23 +275,96 @@ public partial class FilesPage : UserControl
             $"略過 {skipped:N0} 份（排除、受保護或超過 {BatchLimit} 份）";
     }
 
+    private void SelectionChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(handlingFiles) CancelOperation();
+        actionMessage=null;
+        RefreshActions();
+    }
+
+    private void RefreshFileActions()
+    {
+        FileActionsBar.Visibility=Visible(MapPane.Visibility!=Visibility.Visible);
+        LargeList.IsEnabled=CopyList.IsEnabled=GroupList.IsEnabled=!handlingFiles;
+        int count=ActiveList?.SelectedItems.Count ?? 0;
+        var files=count is >0 and <=AnalysisFileActions.Limit
+            ? ActiveList!.SelectedItems.Cast<IndexedFile>().ToArray() : [];
+        string? hold=active!=null || filtering!=null ? "請等候讀取完成。" :
+            count>AnalysisFileActions.Limit ? $"已選 {count:N0} 個，最多 {AnalysisFileActions.Limit} 個。" : null;
+        string? SetAction(Button button,AnalysisAction action,string tip)
+        {
+            string? reason=hold ?? AnalysisFileActions.BlockReason(action,files,excluded);
+            button.ToolTip=reason ?? tip;
+            button.IsEnabled=reason==null;
+            return reason;
+        }
+        var open=SetAction(OpenFiles,AnalysisAction.Open,"以預設應用程式開啟所選的文字、PDF、Office 文件或圖片。請只開啟可信任的檔案。");
+        var reveal=SetAction(RevealFiles,AnalysisAction.Reveal,"在檔案總管中選取所選檔案，同資料夾的項目會一起顯示。");
+        SetAction(PreviewFile,AnalysisAction.Preview,"以純文字顯示一個 UTF-8 或含標記的 UTF-16 檔案，最多讀取前 64 KiB。");
+        ActionStatus.Text=actionMessage ?? hold ?? (count==0 ? $"按住 Ctrl 或 Shift 可多選，最多 {AnalysisFileActions.Limit} 個。" :
+            $"已選 {count:N0} 個 · {Units.Format(files.Sum(file=>file.Size))}"+
+            (open!=null && reveal!=null ? "　"+reveal : count>1 ? "　多選時無法核對或指定保留。" : ""));
+    }
+
+    private async void FileActionClick(object sender,RoutedEventArgs e)
+    {
+        if(active!=null || filtering!=null || inventory is not {} snapshot || ActiveList is not {} list ||
+            list.SelectedItems.Count is <1 or >AnalysisFileActions.Limit || sender is not Button {IsEnabled:true}) return;
+        if(CanStart?.Invoke()==false)
+        {
+            ActionStatus.Text=actionMessage="請等候目前的操作完成後再試。";
+            return;
+        }
+        var action=sender==OpenFiles ? AnalysisAction.Open :
+            sender==RevealFiles ? AnalysisAction.Reveal : AnalysisAction.Preview;
+        var files=list.SelectedItems.Cast<IndexedFile>().ToArray();
+        var exclusions=excluded;
+        int version=generation;
+        using var request=new CancellationTokenSource();
+        active=request;
+        handlingFiles=true;
+        actionMessage="正在核對檔案，取消可停止後續操作。";
+        ActivityChanged?.Invoke("·核對");
+        RefreshActions();
+        try
+        {
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            var result=await FileActions.RunAsync(action,snapshot,files,exclusions,request.Token);
+            if(generation!=version || inventory!=snapshot || excluded!=exclusions) return;
+            actionMessage=result.Text!=null && request.IsCancellationRequested ? "已取消。" : result.Message;
+            if(result.Text!=null && !request.IsCancellationRequested && ActiveList==list)
+                new AnalysisPreviewWindow(files[0],result.Text,result.Message){Owner=Window.GetWindow(this)}.ShowDialog();
+        }
+        finally
+        {
+            handlingFiles=false;
+            active=null;
+            ActivityChanged?.Invoke("");
+            RefreshActions();
+        }
+    }
+
     private void RefreshActions()
     {
         bool busy=active!=null;
         bool duplicates=DupePane.Visibility==Visibility.Visible;
+        bool multiple=CopyList.SelectedItems.Count>1;
+        RefreshFileActions();
         var line=GroupList.SelectedItem as GroupLine;
         Keeper.Text=line==null ? "" : line.Keep is {} keep ? "本組保留　"+keep.Path : "本組尚未指定保留檔";
-        KeepCopy.IsEnabled=!busy && line!=null && CopyList.SelectedItem is IndexedFile file && file!=line.Keep;
-        PreferCopies.IsEnabled=!busy && line!=null && !string.IsNullOrWhiteSpace(PreferFolder.Text);
+        KeepCopy.IsEnabled=!busy && !multiple && line!=null && CopyList.SelectedItem is IndexedFile file && file!=line.Keep;
+        PreferCopies.IsEnabled=!busy && !multiple && line!=null && !string.IsNullOrWhiteSpace(PreferFolder.Text);
         PreferFolder.IsEnabled=Protection.IsEnabled=ProtectionPanel.IsEnabled=!busy;
         Unprotect.IsEnabled=NoReadRoots.SelectedItem!=null;
         ReviewSelected.IsEnabled=ReviewedTarget!=null;
         ReviewCopies.Visibility=Visible(duplicates);
-        ReviewCopies.IsEnabled=!busy && pairs.Length>0;
+        ReviewCopies.IsEnabled=!busy && !multiple && pairs.Length>0;
         ReviewCopies.Content=pairs.Length==0 ? "批次核對副本…" : $"核對 {pairs.Length:N0} 份副本…";
-        ReviewCopies.ToolTip=pairs.Length==0 ? "比對後指定保留檔，或套用偏好保留資料夾。只核對未排除且符合範圍的副本。" :
+        ReviewCopies.ToolTip=multiple ? "請先取消多選，批次核對會依各組的保留設定列出副本。" :
+            pairs.Length==0 ? "比對後指定保留檔，或套用偏好保留資料夾。只核對未排除且符合範圍的副本。" :
             $"依每組重複容量由大至小，最多列出 {BatchLimit} 份。請在下一步勾選與演練，確認前不會移動檔案。";
         ReviewSelected.ToolTip=ReviewSelected.IsEnabled ? "另行演練及確認，只處理所選的一份檔案。" :
+            ActiveList?.SelectedItems.Count>1 ? "只可核對一份檔案，請先取消多選。" :
             ReviewedFile is {} chosen && ProtectedPaths.InventoryOnly(chosen.Path) ? "虛擬磁碟與模型僅供盤點。" :
             ReviewedFile is {} held && !ScopeProof.CanReview(held,excluded) ? "檔案已排除、唯讀、受保護，或不在可核對的個人資料夾內。" :
             DupePane.IsVisible || ReviewedFile is {} other && duplicatePaths.Contains(other.Path)
@@ -434,8 +521,11 @@ public partial class FilesPage : UserControl
 
     private async void RefreshLarge()
     {
+        if(handlingFiles) CancelOperation();
+        actionMessage=null;
         filtering?.Cancel();
         filtering=null;
+        LargeList.UnselectAll();
         LargeList.ItemsSource=null;
         if (Minimum(LargeMin) is not long minimum) LargeStatus.Text=InvalidMinimum;
         else if (inventory is not { } snapshot) LargeStatus.Text="掃描後可依大小與完整路徑篩選。設為 0 MiB 可查看所有檔案。";
@@ -447,6 +537,7 @@ public partial class FilesPage : UserControl
             var query=PathQuery.Text;
             var known=duplicatePaths;
             var exclusions=excluded;
+            RefreshActions();
             LargeStatus.Text="正在篩選檔案…";
             try
             {
@@ -486,7 +577,7 @@ public partial class FilesPage : UserControl
 
     private void GroupChanged(object sender,SelectionChangedEventArgs e)
     {
-        CopyList.SelectedIndex=-1;
+        CopyList.UnselectAll();
         CopyList.ItemsSource=(GroupList.SelectedItem as GroupLine)?.Group.Files;
         RefreshActions();
     }

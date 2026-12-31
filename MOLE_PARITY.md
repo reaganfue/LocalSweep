@@ -6,18 +6,20 @@
 
 | 上游指令 | LocalSweep 目前能做的事與差距 |
 | --- | --- |
-| [clean](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/lib/clean/system.ps1#L356-L397) | [清理規則](src/ExtendedRules.cs)可預覽與回收。傳遞最佳化只做盤點，再交給 Windows 設定。沒有照搬上游服務清除及 [npm、pnpm 快取命令](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/lib/clean/dev.ps1#L251-L252)。 |
-| [uninstall](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/uninstall.ps1#L814-L825) | [解除安裝](src/RemovalService.cs)支援特定 MSI、EXE 及 AppX 與受限殘留清理，未實作 Steam URI 交接。 |
-| [optimize](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/optimize.ps1#L797-L825) | [系統維護](src/MaintenanceService.cs)逐項執行，GUI 可針對單項請求管理員權限。沒有一次執行整套維護，真實 UAC 仍待隔離客體驗收。 |
-| [analyze](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/analyze/update.go#L834-L1009) | [分析引擎](engine/NOTICE.txt)固定使用 V1.48.0-windows 的 JSON 介面。[空間分析](src/FilesPage.xaml.cs)另做清單、分布圖和重複群組，沒有完整移植上游互動式多選開啟、檔案總管定位與預覽。 |
-| [status](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/status/metrics.go#L505-L515) | [監控](src/StatusSampler.cs)主要顯示 CPU 排序前五個程序。未對齊上游從完整樣本另取最高記憶體程序做[壓力診斷](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/status/diagnosis.go#L15-L32)的行為。 |
-| [purge](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/purge.ps1#L600-L623) | [專案辨識](src/ProjectRules.cs)依專案標記、路徑與內容限制，沒有同等的 Unity 專案子樹略過邏輯。clean 和 purge 在上游可永久刪除，LocalSweep 限回收，保留此差異。[上游刪除說明](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L122-L125) |
+| [clean](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/lib/clean/system.ps1#L356-L397) | 一般掃描與回收不變。[進階快取](src/OwnerCache.cs)可單選 [npm 或 pnpm](src/OwnerCacheNode.cs) 及 [Windows 傳遞最佳化](src/DeliveryCache.cs)，每次另行確認不可復原。只支援能核實的標準位置與格式。Windows 不清除分享中、釘選或尚未完成的下載。 |
+| [uninstall](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/uninstall.ps1#L814-L825) | [解除安裝](src/RemovalService.cs)支援特定 MSI、EXE 及 AppX 與受限殘留清理。[Steam 交接](src/RemovalSteam.cs)限一般權限、標準位置的 Valve 簽章客戶端及唯一遊戲編號。交付後等候登錄移除，不掃描遊戲殘留。 |
+| [optimize](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/optimize.ps1#L797-L825) | [系統維護](src/MaintenanceService.cs)可勾選[一批工作](src/MaintenanceBatch.cs)，按清單順序執行，逐項核對條件與所需權限。第一個未完成結果會中止後續工作。SFC 和進階快取不得混入批次，真實 UAC 仍待隔離客體驗收。 |
+| [analyze](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/analyze/update.go#L834-L1009) | [分析引擎](engine/NOTICE.txt)固定使用 V1.48.0-windows 的 JSON 介面。[空間分析](src/FilesPage.xaml.cs)另做清單、分布圖和重複群組。[檔案操作](src/AnalysisFileActions.cs)支援最多 20 份受支援檔案的多選開啟與分資料夾定位。預覽限單一文字檔前 64 KiB。執行檔、受保護、已排除及身分不符的檔案不交給外部程式。 |
+| [status](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/status/metrics.go#L505-L515) | [監控](src/StatusSampler.cs)保留 CPU 前五名，從同一份完整樣本另外取工作集最大者，在記憶體用量超過 88% 時顯示[壓力診斷](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/status/diagnosis.go#L15-L32)。GUI 及 JSON 共用此判斷。 |
+| [purge](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/purge.ps1#L600-L623) | [專案辨識](src/ProjectRules.cs)依專案標記、路徑與內容限制。Unity 受保護子樹從深層直接指定也略過，Library 整體另走既有專用審查。[專案視窗](src/ExtendedWindow.xaml.cs)可一次掃描全部已存位置，套用排除並去重。專案限回收。[上游刪除說明](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L122-L125) |
 | [installer](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/installer.ps1#L34-L42) | [下載目錄 MSI 盤點](src/ExtendedRules.cs)同樣採 14 天、最多讀取 4,096 筆及檢查最大的 128 份候選。未驗證每一種 MSI 和重導目錄都會得到相同結果。 |
 | [history](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L122-L125) | [本機紀錄](src/LocalArchive.cs)預設留在記憶體，可選擇保存。上游預設寫入操作日誌。 |
 | [update](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L64-L78) | [更新檢查](src/UpgradeClient.cs)面向 LocalSweep 公開版本與自身的安裝驗證流程，未沿用 Mole 腳本更新機制。 |
 | [remove](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L64-L99) | 由 LocalSweep 自身的 MSI／Windows 移除流程處理，不負責刪除 Mole 的安裝、設定或命令別名。 |
 
-本次只重整既有 GUI。維護參考 [Microsoft 的 UAC 操作指引](https://learn.microsoft.com/en-us/windows/win32/uxguide/winenv-uac)，需要提升權限的按鈕顯示盾牌。重複檔參考 [dupeGuru 保留參照檔](https://github.com/arsenetar/dupeguru/blob/master/help/en/results.rst) 及 [Czkawka 偏好資料夾討論](https://github.com/qarmin/czkawka/discussions/680)，指定保留檔後才開放其餘副本核對，避免自動猜測要刪哪一份。
+以上是 Windows 工作版的功能對照。外部工具、Steam、Windows Shell、提權及永久清除以隔離替身驗證，實際的端對端操作仍待指定客體測試。沒有逐條證明上游所有清理規則與本工具完全一致。
+
+維護參考 [Microsoft 的 UAC 操作指引](https://learn.microsoft.com/en-us/windows/win32/uxguide/winenv-uac)，需要提升權限的按鈕顯示盾牌。重複檔參考 [dupeGuru 保留參照檔](https://github.com/arsenetar/dupeguru/blob/master/help/en/results.rst) 及 [Czkawka 偏好資料夾討論](https://github.com/qarmin/czkawka/discussions/680)，指定保留檔後才開放其餘副本核對，避免自動猜測要刪哪一份。
 
 ## 歷史基準與各項既有測試
 

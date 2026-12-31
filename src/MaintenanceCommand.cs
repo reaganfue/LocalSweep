@@ -9,7 +9,7 @@ namespace LocalSweep;
 // command-line input or drive labels into the PowerShell parser.
 internal static class MaintenanceCommand
 {
-    private const string Header="""
+    internal const string Header="""
         $ErrorActionPreference='Stop'
         $ProgressPreference='SilentlyContinue'
         $WarningPreference='SilentlyContinue'
@@ -141,6 +141,7 @@ internal static class MaintenanceCommand
     }
     internal static MaintenanceResult Parse(string id,string receipt)
     {
+        if(id==DeliveryCache.Id) return DeliveryCache.Parse(receipt);
         var parts=receipt.Split(':');
         if(id=="delivery")
         {

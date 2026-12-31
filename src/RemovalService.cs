@@ -21,10 +21,16 @@ internal sealed record RemovalItem(string Name,string Id,string Source,string Ve
     internal string Family { get; init; }="";
     public string Size => SizeBytes is long n ? Units.Format(n) : "未知";
     public bool CanSelect => Restriction.Length==0;
-    internal string Key => Type=="MSI" && Registration!=null ? Registration.Key : Id;
+    internal string Key => Type switch
+    {
+        "MSI" when Registration!=null=>Registration.Key,
+        "Steam" when RemovalSteam.Id(Registration?.Key) is uint id=>"Steam:"+id,
+        _=>Id
+    };
     public string Method => !CanSelect ? "Windows 設定" : Type switch
     {
         "MSI"=>"Windows Installer · "+Registration?.Key,
+        "Steam" when Uninstaller!=null=>$"交由 Steam 確認 · {Uninstaller.File.Path} {Uninstaller.Switch}（不處理遊戲資料夾）",
         "AppX"=>"從本帳戶移除套件 · "+Id,
         _=>Uninstaller==null ? "Windows 設定" : Uninstaller.File.Path+" "+Uninstaller.Switch
     };
@@ -38,11 +44,20 @@ internal sealed class RemovalCatalog
     public int Errors { get; }
     public string? AppxError { get; }
     internal RemovalItem[] All { get; }
+    private readonly HashSet<uint> sharedSteamIds=[];
     internal RemovalCatalog(RemovalItem[] records,int errors=0,string? appxError=null)
     {
         All=records;
         Errors=errors;
         AppxError=appxError;
+        // A large game library should parse each registration only once.
+        if (records.Any(item=>item.Type=="Steam" && item.CanSelect))
+        {
+            var seen=new HashSet<uint>();
+            foreach (var row in records)
+                foreach (uint id in RemovalSteam.Claims(row).Distinct())
+                    if (!seen.Add(id)) sharedSteamIds.Add(id);
+        }
         Items=records.Where(item=>!item.Hidden).Select(item=>item.CanSelect ?
             item with {Restriction=Restriction(item)} : item).OrderByDescending(item=>item.SizeBytes)
             .ThenBy(item=>item.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -63,6 +78,8 @@ internal sealed class RemovalCatalog
     private string Restriction(RemovalItem item)
     {
         if (item.Type=="AppX" ? AppxError!=null : Errors!=0) return "安裝清單讀取不完整";
+        if (item.Type=="Steam" && RemovalSteam.Id(item.Registration?.Key) is uint id && sharedSteamIds.Contains(id))
+            return "有重複的 Steam AppID，請到 Steam 核對";
         if (All.Count(other=>Conflicts(item,other))!=1) return "有重複或共用登錄";
         return "";
     }
@@ -71,6 +88,8 @@ internal sealed class RemovalCatalog
         Items.Count(x=>x==item)==1;
     internal bool Absent(RemovalItem item) =>
         (item.Type=="AppX" ? AppxError==null : Errors==0) &&
+        (item.Type!="Steam" || RemovalSteam.Id(item.Registration?.Key) is uint id &&
+            !All.Any(other=>RemovalSteam.Claims(other).Contains(id))) &&
         !All.Any(other=>Conflicts(item,other) || Equal(item.Name,other.Name));
 
     internal RemovalItem[] Search(string query,int order)
@@ -95,7 +114,11 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
 {
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> Session=new(StringComparer.OrdinalIgnoreCase);
     internal System.Collections.Concurrent.ConcurrentDictionary<string,byte> Pending { get; init; }=new(StringComparer.OrdinalIgnoreCase);
-    internal static RemovalFlow Windows() => new(RemovalWindows.Read,RemovalWindows.Product,RemovalWindows.RunAsync) {Pending=Session};
+    internal Action<ProcessStartInfo,CancellationToken>? SendSteam { get; init; }
+    internal Func<CancellationToken,RemovalCatalog>? ReadSteam { get; init; }
+    internal TimeProvider Clock { get; init; }=TimeProvider.System;
+    internal static RemovalFlow Windows() => new(RemovalWindows.Read,RemovalWindows.Product,RemovalWindows.RunAsync)
+        {Pending=Session,SendSteam=RemovalSteam.Send,ReadSteam=RemovalWindows.ReadSteam};
 
     private bool Missing(RemovalCatalog after,RemovalItem item) => after.Absent(item) &&
         (item.Type!="MSI" || Product(item)==AppPresence.Missing);
@@ -118,6 +141,12 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
                 start.ArgumentList.Add("/x");
                 start.ArgumentList.Add(id.ToString("B").ToUpperInvariant());
             }
+            else if (item is {Type:"Steam",Uninstaller:{ } client} && SendSteam!=null && ReadSteam!=null &&
+                RemovalSteam.Parse(item)==(client.File.Path,client.Switch))
+            {
+                start=new(client.File.Path){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory};
+                start.ArgumentList.Add(client.Switch);
+            }
             else if (item is {Type:"EXE",Uninstaller:{ } exe} && RemovalExecutable.Verify(item)==exe)
             {
                 start=new(exe.File.Path){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory};
@@ -129,7 +158,7 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
 
             var folder=RemovalFolder.Capture(original,current,item);
             token.ThrowIfCancellationRequested();
-            Task<int> running;
+            Task<int>? running=null;
             // Hold the same file through CreateProcess, releasing it before the
             // vendor needs to clean up its own uninstaller.
             using (var file=item.Uninstaller is { } action ? FileIdentity.OpenIndexed(action.File) : null)
@@ -139,9 +168,16 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
                 token.ThrowIfCancellationRequested();
                 if(!Pending.TryAdd(item.Key,0)) return new(false,"先前已送出，請先至 Windows 核對。本次工作階段不重送。");
                 sent=true;
-                running=Launch(start,token);
+                if (item.Type=="Steam") SendSteam!(start,token);
+                else running=Launch(start,token);
             }
-            int exit=await running.WaitAsync(TimeSpan.FromMinutes(30),token).ConfigureAwait(false);
+            if (item.Type=="Steam")
+            {
+                var result=await RemovalSteam.WaitAsync(item,ReadSteam!,Clock,token).ConfigureAwait(false);
+                if (result.Removed) Pending.TryRemove(item.Key,out _);
+                return result;
+            }
+            int exit=await running!.WaitAsync(TimeSpan.FromMinutes(30),token).ConfigureAwait(false);
             if(exit==1602) Pending.TryRemove(item.Key,out _);
             if (exit!=0) return new(false,exit==1602 ? "已取消解除安裝" :
                 $"結束碼 {exit}，未確認完成，請檢查 Windows 設定");

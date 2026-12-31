@@ -168,6 +168,7 @@ internal static class ExtendedRulesChecks
         check("P14 nested repository after selection",modules?.StillValid()==false);
         File.WriteAllText(Full(@"projects\demo\package.json"),"{}");
         check("P14 build script removed",projects.SingleOrDefault(row=>row.Path==Full(@"projects\demo\dist"))?.StillValid()==false);
+        ParitySampleChecks.Run(check,Full,Seed);
         ExpandedRulesChecks.Run(check,roots,Seed,valid,elevated);
     }
 }

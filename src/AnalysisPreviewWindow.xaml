@@ -1,0 +1,23 @@
+<Window x:Class="LocalSweep.AnalysisPreviewWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="預覽文字" Width="780" Height="550" MinWidth="560" MinHeight="350"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="zh-TW"
+    FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="14" Foreground="#182A46" Background="#F4F7FC"
+    TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary Source="Theme.xaml"/>
+    </Window.Resources>
+    <DockPanel Margin="18">
+        <TextBlock Name="PreviewName" DockPanel.Dock="Top" Style="{StaticResource Headline}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Name="PreviewPath" DockPanel.Dock="Top" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
+                   Margin="0,5,0,12" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button Content="關閉" Style="{StaticResource Main}" IsCancel="True" DockPanel.Dock="Right"/>
+            <TextBlock Name="PreviewStatus" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+        </DockPanel>
+        <TextBox Name="PreviewText" IsReadOnly="True" IsReadOnlyCaretVisible="True" Padding="12"
+                 AutomationProperties.Name="檔案文字內容" BorderBrush="{StaticResource Line}" Background="White"
+                 FontFamily="Consolas, Microsoft JhengHei UI" VerticalScrollBarVisibility="Auto"
+                 HorizontalScrollBarVisibility="Auto"/>
+    </DockPanel>
+</Window>

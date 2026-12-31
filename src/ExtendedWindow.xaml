@@ -45,8 +45,11 @@
                     <CheckBox Name="Packages" Content="Python、Node、Rust" ToolTip="含 uv 與 Conda。共用內容只供查看。"/>
                     <CheckBox Name="VirtualDisks" Content="Docker／WSL 盤點" ToolTip="只統計虛擬磁碟檔案大小，請由原工具管理。"/>
                 </WrapPanel>
-                <CheckBox Name="UnityLibrary" Visibility="Collapsed" Margin="0,10,0,0"
-                    Content="含 Unity Library（整個目錄，重新匯入素材與編譯可能耗時）"/>
+                <WrapPanel>
+                    <CheckBox Name="AllProjects" Visibility="Collapsed" Margin="0,10,18,0"/>
+                    <CheckBox Name="UnityLibrary" Visibility="Collapsed" Margin="0,10,0,0"
+                        Content="含 Unity Library（整個目錄，重新匯入素材與編譯可能耗時）"/>
+                </WrapPanel>
                 <TextBlock Name="Hint" Margin="0,10,0,0" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
             </StackPanel>
         </Border>

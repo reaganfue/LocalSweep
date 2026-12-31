@@ -39,7 +39,8 @@ internal static class MaintenanceElevation
 
     internal static bool Supports(MaintenanceItem item) => item.Admin && (Disk(item.Id) ?
         item.NeedsPower && Encode(item.Volume)!=null :
-        (item.Id is "dism" or "dns" or "arp" or "sfc") && item.Volume==null && !item.NeedsPower);
+        ((item.Id is "dism" or "dns" or "arp" or "sfc") || item.Id==DeliveryCache.Id && item.Changes) &&
+        item.Volume==null && !item.NeedsPower);
 
     internal static Request? Parse(string[] args)
     {
@@ -49,7 +50,7 @@ internal static class MaintenanceElevation
         if (Disk(id))
             return Guid.TryParseExact(volume,"N",out var disk) && disk!=Guid.Empty ?
                 new(id,VolumeName(disk),parent,ticket) : null;
-        return (id is "dism" or "dns" or "arp" or "sfc") && volume=="-" ? new(id,null,parent,ticket) : null;
+        return (id is "dism" or "dns" or "arp" or "sfc" or DeliveryCache.Id) && volume=="-" ? new(id,null,parent,ticket) : null;
     }
 
     internal static ProcessStartInfo LaunchInfo(string exe,MaintenanceItem item,Guid ticket)
@@ -219,6 +220,24 @@ internal static class MaintenanceElevation
         await pipe.ConnectAsync(10000,limit.Token);
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out var host) || host!=request.Parent || owner.HasExited) return 2;
         var data=await Task.Run(MaintenanceService.Preview,limit.Token);
+        if(request.Id==DeliveryCache.Id && data.Administrator)
+        {
+            // No cache paths or IDs are accepted from the caller. Only the administrator
+            // sees and approves the snapshot that this one process can submit.
+            bool consent=false;
+            var delivery=await MaintenanceService.RunCacheAsync(request.Id,new Exclusions(),true,
+                prompt=>Ask(prompt,pipe,limit.Token),limit.Token,async ()=>
+                {
+                    consent=true;
+                    await pipe.WriteAsync(new byte[]{1},limit.Token);
+                    if(await Signal(pipe,limit.Token)!=1 || owner.HasExited) return false;
+                    limit.CancelAfter(TimeSpan.FromMinutes(125));
+                    return true;
+                });
+            if(!consent) await pipe.WriteAsync(new byte[]{0},limit.Token);
+            await RespondAsync(pipe,delivery,limit.Token);
+            return 0;
+        }
         var item=Match(request,data);
         bool confirmed=item!=null && Ask(item,pipe,limit.Token);
         await pipe.WriteAsync(new byte[]{confirmed ? (byte)1 : (byte)0},limit.Token);

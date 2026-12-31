@@ -88,6 +88,13 @@ internal static class FilesWindowChecks
             var large=Get<ListBox>("LargeList");
             var groups=Get<ListBox>("GroupList");
             var copies=Get<ListBox>("CopyList");
+            Check(large.SelectionMode==SelectionMode.Extended && copies.SelectionMode==SelectionMode.Extended,
+                "analyze.open both result lists support Ctrl and Shift multiselection");
+            Check(page.FindName("OpenFiles") is Button { IsVisible:true, IsEnabled:false } &&
+                page.FindName("RevealFiles") is Button { IsVisible:true, IsEnabled:false },
+                "analyze.open no selection leaves both explicit actions visible but disabled");
+            Check(page.FindName("PreviewFile") is Button { IsVisible:true, IsEnabled:false },
+                "analyze.preview no selection cannot trigger a text preview");
             require(page.IsVisible && Get<TextBox>("FileRoot").Text==root && large.Items.Count==0 &&
                 !Get<Button>("FindCopies").IsEnabled,"L10 initial suggestion only, no implicit analysis");
             Press("ScanFiles");
@@ -435,6 +442,7 @@ internal static class FilesWindowChecks
             await Wait();
             Check(groups.Items.Count==0 && large.Items.Count==0 && !Read("FileStatus").Contains("取消") &&
                 !Read("FileStatus").Contains("已掃描"),"UX1 invalidated request cannot publish progress or cancellation");
+            await AnalysisFileActionsChecks.Run(win,Check,click,save,Wait);
             Enter("FileRoot",root);
             Press("ScanFiles");
             click(win.NavHome);

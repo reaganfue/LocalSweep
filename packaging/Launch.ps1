@@ -4,8 +4,13 @@ $ErrorActionPreference='Stop'
 
 $artifacts=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts'
 $ready=Join-Path $artifacts 'ux-ready'
+$parity=Join-Path $artifacts 'build-parity01'
+$parityDigest='ACFF4F4D8764A002CE71729AB318D00253D96DF5BD28FC07EDD1754B4DC50B7C'
 $guiDigest='A9AEE756455FC0BB9405491B22BB0340AFFF1C53F48C7AD5CC559D05DE513E89'
-if (Test-Path -LiteralPath $ready) {
+if (Test-Path -LiteralPath $parity) {
+    $build=$parity
+    $digest=$parityDigest
+} elseif (Test-Path -LiteralPath $ready) {
     $build=Join-Path $ready 'artifacts\build-ci'
     $digest=$guiDigest
 } elseif (Test-Path -LiteralPath "$artifacts\build-v2201") {
@@ -16,6 +21,7 @@ if (Test-Path -LiteralPath $ready) {
     $digest=@(
         '80E2E449BAD41FCB57CE8BE9278BAB7589F404FBAAAFBA846B9A61D7315403A8'
         $guiDigest
+        $parityDigest
     )
 }
 # Do not try another build if the selected one is incomplete or changed.
