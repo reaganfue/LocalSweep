@@ -26,9 +26,7 @@ LocalSweep 1.0.1 候選版是 Windows 11 x64 的繁體中文磁碟分析與清�
 
 ### 從專案根目錄啟動候選版
 
-**工作樹與現有套件有版本差異。** 下方啟動器仍核對原候選套件。體驗新增的空間分析功能時，請從[另行建置](#封裝與發行)的同批 `app` 目錄啟動，保留原套件。
-
-雙擊根目錄的 [LocalSweep.cmd](LocalSweep.cmd)。[啟動腳本](packaging/Launch.ps1) 先找 `artifacts\build-parity01`，再檢查 `artifacts\ux-ready` 是否存在（若存在，使用其中的 `artifacts\build-ci`），接著找 `artifacts\build-v2201`，最後才用 `artifacts\build-ci`。選定後核對清單摘要及九個檔案。目錄不完整或核對失敗就停止，不會改開其他版本、自動下載或安裝。根目錄的 `app\LocalSweep.exe` 是一般建置的輸出，可能仍是舊版。
+雙擊根目錄的 [LocalSweep.cmd](LocalSweep.cmd) 即可使用 `rp02` 候選版。[啟動腳本](packaging/Launch.ps1) 優先選用 `artifacts\build-rp02`。若目錄不存在，依序尋找 `artifacts\build-parity01`、`artifacts\ux-ready`（使用其中的 `artifacts\build-ci`）、`artifacts\build-v2201`、`artifacts\build-ci`。選定後核對清單摘要及九個檔案。目錄不完整或核對失敗就停止，不會改開其他版本、自動下載或安裝。根目錄的 `app\LocalSweep.exe` 是一般建置的輸出，可能仍是舊版。
 
 剛取得原始碼時，請將已核對的 Windows build 候選套件中的 ZIP 解壓到 `artifacts\build-ci\app`，同批的 `manifest.json` 放在 `artifacts\build-ci\release`。也可在沒有 `build-ci` 的乾淨工作目錄執行 `pwsh -NoProfile -File .\Build.ps1 -Package -BuildId ci`。只有符合啟動器內核准摘要的套件才能啟動。
 
