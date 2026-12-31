@@ -40,6 +40,14 @@ internal sealed record StatusSnapshot(DateTimeOffset CollectedAt,string Platform
     StatusPower Power,IReadOnlyList<StatusNetwork> Network,int? ProcessCount,
     IReadOnlyList<StatusProcess> Processes,IReadOnlyList<string> Warnings)
 {
+    // Rank both views from the same sample before discarding the other processes.
+    public IReadOnlyList<StatusProcess> Processes { get; } = Processes.OrderByDescending(p=>p.CpuPercent)
+        .ThenByDescending(p=>p.WorkingSetBytes).Take(5).ToArray();
+    public StatusProcess? TopMemoryProcess { get; } = Processes.Where(p=>p.Id>0 && p.WorkingSetBytes>0)
+        .MaxBy(p=>p.WorkingSetBytes);
+    public string? MemoryDiagnosis => MemoryPercent>88 && TopMemoryProcess is { } leader
+        ? $"記憶體用量偏高。取樣中工作集最大的是 {leader.Name}（PID {leader.Id}），佔 {leader.WorkingSetBytes/1048576d:N1} MiB。"
+        : null;
     public double? MemoryPercent => TotalMemoryBytes>0 && AvailableMemoryBytes>=0 && AvailableMemoryBytes<=TotalMemoryBytes
         ? 100d*(TotalMemoryBytes-AvailableMemoryBytes)/TotalMemoryBytes : null;
     public int? HealthScore => StatusSampler.Score(CpuPercent,MemoryPercent,
@@ -97,7 +105,6 @@ internal static class StatusSampler
             if(watch!=null)
                 warnings.UnionWith(watch.Check(measured.Select(p=>(p.Id,fresh[p.Id].Start,p.Name,p.CpuPercent)),
                     TimeSpan.FromMilliseconds(Environment.TickCount64)));
-            var top=measured.OrderByDescending(p=>p.CpuPercent).ThenByDescending(p=>p.WorkingSetBytes).Take(5).ToArray();
             var memory=StatusCounters.Memory();
             var power=StatusCounters.Power();
             var drives=Drives(warnings,token);
@@ -106,10 +113,10 @@ internal static class StatusSampler
             if (power.Online==null) warnings.Add("電源來源不明");
             if (network.Count==0) warnings.Add("沒有可取樣的連線");
             if (read==null || write==null) warnings.Add("磁碟活動計數器無法讀取");
-            if (top.Length==0) warnings.Add("程序資料不足");
+            if (measured.Length==0) warnings.Add("程序資料不足");
             token.ThrowIfCancellationRequested();
             return new StatusSnapshot(DateTimeOffset.Now,RuntimeInformation.OSDescription,Environment.TickCount64/1000,
-                cpu,cores,memory.Total,memory.Available,drives,read,write,power,network,count,top,warnings.ToArray());
+                cpu,cores,memory.Total,memory.Available,drives,read,write,power,network,count,measured,warnings.ToArray());
         },token);
 
     internal static double? Rate(long? previous,long current,double seconds) =>

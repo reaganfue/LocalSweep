@@ -15,6 +15,36 @@ internal static class Phase18Checks
         var top=new ExtendedWindow(false,new(),explicitRoot,[],null,1);
         check("P14 explicit root not substituted",top.Root.Text==explicitRoot);
         top.Close();
+        var first=Directory.CreateDirectory(Path.Combine(sample,"one")).FullName;
+        var second=Directory.CreateDirectory(Path.Combine(sample,"two")).FullName;
+        foreach(var dir in new[]{first,second})
+        {
+            File.WriteAllText(Path.Combine(dir,"package.json"),"{}");
+            File.WriteAllText(Path.Combine(dir,"build.log"),"fixture");
+        }
+        var projects=new ExtendedWindow(false,new(),sample,[first,second,first],null,1);
+        try
+        {
+            projects.Show();
+            var option=projects.FindName("AllProjects") as CheckBox;
+            check("purge.roots: saved locations opt in",option is {IsChecked:false,IsVisible:true});
+            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            async Task ScanProjects()
+            {
+                projects.Scan.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                while(projects.Stop.IsEnabled) await Task.Delay(20,limit.Token);
+            }
+            await ScanProjects();
+            check("purge.roots: single by default",projects.Results.Items.Count==1);
+            option!.IsChecked=true;
+            check("purge.roots: new scope invalidates previous results",projects.Results.Items.Count==0 && !projects.Root.IsEnabled);
+            await ScanProjects();
+            check("purge.roots: both roots, no preselection or duplicate",projects.Results.Items.Count==2 && !projects.Review.IsEnabled);
+            save("projectRoots",projects);
+            option.IsChecked=false;
+            check("purge.roots: restore single input",projects.Root.IsEnabled && projects.Results.Items.Count==0);
+        }
+        finally {projects.Close();}
         var view=new ExtendedWindow(false,new(),sample,[],[new(path,"個人檔案","測試樣本，請先確認。",false,()=>true,ReviewKind.Analysis)]);
         try
         {

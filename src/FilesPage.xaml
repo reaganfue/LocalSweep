@@ -98,7 +98,7 @@
                 </DockPanel>
                 <StackPanel Name="ProtectionPanel" Visibility="Collapsed" Margin="6,6,4,0">
                     <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
-                        Text="輸入已知的同步根或私人資料夾。加入後，本次使用期間所有掃描都會略過該路徑及其子項目。一般排除清單仍只影響清理。"/>
+                        Text="加入後，本次使用期間會略過該路徑及其子項目。一般排除清單也會阻擋開啟、定位、預覽與清理。"/>
                     <DockPanel Margin="0,5,0,0">
                         <Button Name="Unprotect" DockPanel.Dock="Right" Click="UnprotectClick" Content="解除所選"
                                 ToolTip="從下拉清單選取手動加入的路徑。已辨識的同步位置無法解除。" ToolTipService.ShowOnDisabled="True"/>
@@ -124,6 +124,16 @@
                     <Button Name="MapTab" Content="空間分布圖" Click="SwitchTab" Style="{StaticResource Section}"/>
                     <Button Name="ReviewSelected" Content="核對所選檔案…" HorizontalAlignment="Right" ToolTipService.ShowOnDisabled="True"/>
                 </DockPanel>
+                <DockPanel Name="FileActionsBar" DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                    <Button Name="OpenFiles" Content="開啟所選" DockPanel.Dock="Right" Click="FileActionClick"
+                            Style="{StaticResource Outline}" Padding="10,5"/>
+                    <Button Name="RevealFiles" Content="在檔案總管中顯示" DockPanel.Dock="Right" Click="FileActionClick"
+                            Style="{StaticResource Outline}" Margin="6,0" Padding="10,5"/>
+                    <Button Name="PreviewFile" Content="預覽文字" DockPanel.Dock="Right" Click="FileActionClick"
+                            Style="{StaticResource Outline}" Margin="4,0,0,0" Padding="10,5"/>
+                    <TextBlock Name="ActionStatus" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                </DockPanel>
                 <Grid>
                     <DockPanel Name="LargePane">
                         <DockPanel DockPanel.Dock="Top">
@@ -135,7 +145,8 @@
                         </DockPanel>
                         <TextBlock Name="LargeStatus" Style="{StaticResource Caption}" DockPanel.Dock="Top" Margin="1,10,0,6"
                                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                        <ListBox Name="LargeList" ItemTemplate="{StaticResource FileRow}" AutomationProperties.Name="大型檔案，依大小遞減"/>
+                        <ListBox Name="LargeList" SelectionMode="Extended" ItemTemplate="{StaticResource FileRow}"
+                                 AutomationProperties.Name="大型檔案，依大小遞減" AutomationProperties.HelpText="按住 Ctrl 或 Shift 可多選。"/>
                     </DockPanel>
                     <DockPanel Name="DupePane" Visibility="Collapsed">
                         <DockPanel DockPanel.Dock="Top">
@@ -174,7 +185,8 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <ListBox Grid.Column="1" Name="CopyList" ItemTemplate="{StaticResource FileRow}" Margin="12,0,0,0"
+                            <ListBox Grid.Column="1" Name="CopyList" SelectionMode="Extended" ItemTemplate="{StaticResource FileRow}" Margin="12,0,0,0"
+                                     AutomationProperties.HelpText="按住 Ctrl 或 Shift 可多選。保留或核對單一檔案時只能選取一份。"
                                      AutomationProperties.Name="本組所有檔案路徑"/>
                         </Grid>
                     </DockPanel>

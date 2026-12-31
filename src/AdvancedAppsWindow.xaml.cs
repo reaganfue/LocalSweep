@@ -11,7 +11,7 @@ public partial class AdvancedAppsWindow : Window
     private sealed class Row(RemovalItem item) : INotifyPropertyChanged
     {
         public RemovalItem Item { get; }=item;
-        public string Hint => Item.CanSelect ? $"{Item.Version}　·　{Item.Source}" : Item.Restriction;
+        public string Hint => Item.CanSelect ? $"{Item.Registration?.VersionLabel ?? Item.Version}　·　{Item.Source}" : Item.Restriction;
         public string Description => Item.Detail;
         public bool Picked { get; set; }
         public string State { get; private set; }="尚未執行";
@@ -166,6 +166,8 @@ public partial class AdvancedAppsWindow : Window
         Counts.Text=$"共 {plan.Length:N0} 個程式，含篩選外的勾選";
         Warning.Text="解除安裝可能一併移除使用者資料、影響其他帳戶或需要重新啟動。請先儲存工作並關閉相關程式。"+
             "各項會依序處理，停止等待不會終止已啟動的程式。殘留資料夾需另行檢視與確認。";
+        if (plan.Any(row=>row.Item.Type=="Steam"))
+            Warning.Text+="Steam 遊戲需在用戶端確認，最多等候 10 分鐘。LocalSweep 不處理遊戲資料夾。";
         Consent.IsChecked=false;
         Consent.Visibility=Accept.Visibility=allowChanges ? Visibility.Visible : Visibility.Collapsed;
         Status.Text=allowChanges ? "目前為演練，尚未送出。請核對完整清單再勾選同意。" : "目前僅供演練，無法執行解除安裝。";
@@ -210,7 +212,8 @@ public partial class AdvancedAppsWindow : Window
                 attempted++;
                 Status.Text=$"正在處理第 {attempted} / {plan.Length} 項，請留意 Windows 或原廠程式的提示。";
                 Plan.ScrollIntoView(row);
-                row.SetStatus("核對身分、等待結束與回讀…");
+                row.SetStatus(row.Item.Type=="Steam" ? "請留意 Steam 確認視窗。等待遊戲登錄移除，最多 10 分鐘…" :
+                    "核對身分、等待結束與回讀…");
                 var outcome=await Task.Run(()=>flow.RunAsync(catalog,row.Item,true,stop.Token));
                 row.SetStatus(outcome.Message);
                 if (!outcome.Removed) break;

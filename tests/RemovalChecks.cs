@@ -136,6 +136,126 @@ internal static class RemovalChecks
             !AdvancedAppsWindow.OneVolume([first,first with {Path=@"D:\Program Files\B"}]) &&
             !AdvancedAppsWindow.OneVolume([]));
         CheckFolder(check);
+        CheckSteam(check);
+    }
+
+    private static void CheckSteam(Action<string,bool> check)
+    {
+        var registration=new AppEntry(RegistryHive.LocalMachine,RegistryView.Registry32,"Steam App 123",
+            "Aster Game","Aster Games");
+        string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),registration.Name);
+        string client=Path.Combine(Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts",
+            "steam test",Guid.NewGuid().ToString("N")))).FullName,"steam.exe");
+        File.WriteAllText(client,"synthetic fixture");
+        var proof=new RemovalExecutable(FileIdentity.Inspect(client)!,"steam://uninstall/123",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(client))));
+        var raw=new RemovalItem(registration.Name,"HKLM32/Steam App 123",registration.Source,"",
+            registration.Publisher,folder,null,"EXE"){Registration=registration,
+            Command=$"\"{client}\" steam://uninstall/123"};
+        var item=RemovalWindows.Prepare(raw,path=>path==client ? proof : null);
+        check("U15 Steam missing version allowed only with verified client",
+            item is {CanSelect:true,Type:"Steam"} && item.Uninstaller==proof && item.Method.Contains(proof.Switch) &&
+            !RemovalWindows.Prepare(raw,_=>null).CanSelect &&
+            !RemovalWindows.Prepare(raw with {Registration=registration with {Key="Other"}},_=>proof).CanSelect);
+        check("U15 Steam protected and hidden registrations remain blocked",
+            !RemovalWindows.Prepare(raw with {Restriction="NoRemove"},_=>proof).CanSelect &&
+            !RemovalWindows.Prepare(raw with {Hidden=true},_=>proof).CanSelect &&
+            !RemovalWindows.Prepare(raw with {Name="Microsoft Windows",
+                Registration=registration with {Name="Microsoft Windows"}},_=>proof).CanSelect &&
+            !RemovalWindows.Prepare(raw with {Publisher="",Registration=registration with {Publisher=""}},_=>proof).CanSelect &&
+            !RemovalWindows.Prepare(raw with {Registration=registration with {WindowsInstaller=true}},_=>proof).CanSelect);
+        const string good=@"C:\Program Files (x86)\Steam\steam.exe";
+        check("U15 Steam quoted URI and padded IDs become a single canonical URI",
+            RemovalSteam.Parse(raw with {Command=$"\"{good}\" \"steam://uninstall/000123\""})==(good,proof.Switch) &&
+            RemovalSteam.Parse(raw with {Command=@"C:\Steam\steam.exe steam://uninstall/123"})==
+                (@"C:\Steam\steam.exe",proof.Switch));
+        check("U15 Steam rejects invalid roots, redirected path, arbitrary switches and mismatched IDs",
+            new[]{proof.Switch,"steam.exe "+proof.Switch,@"\\server\Steam\steam.exe "+proof.Switch,
+                @"C:\temp\..\steam.exe "+proof.Switch,@"%PROGRAMFILES%\Steam\steam.exe "+proof.Switch,
+                $"\"{good}\" steam://uninstall/321",$"\"{good}\" steam://uninstall/１２３",
+                $"\"{good}\" steam://uninstall/123?x",$"\"{good}\" steam://run/123",
+                $"\"{good}\" {proof.Switch} /quiet",$"\"{good}\" \"{proof.Switch}\" && exit",
+                $"\"{good}\" \"{proof.Switch}",$"\"{good}.cmd\" {proof.Switch}"}
+                .All(command=>RemovalSteam.Parse(raw with {Command=command})==null) &&
+            new[]{"Steam App 0","Steam App 4294967296","Steam App +123","Steam App １２３","Other 123"}
+                .All(key=>RemovalSteam.Id(key)==null));
+        check("U15 Steam trusted client must be the Valve bootstrapper in a standard directory",
+            RemovalSteam.TrustedPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "Steam","steam.exe")) && !RemovalSteam.TrustedPath(client) &&
+            RemovalSteam.Client("Valve Corp.","Steam Client Bootstrapper","Steam.exe") &&
+            !RemovalSteam.Client(null,"Steam Client Bootstrapper","Steam.exe") &&
+            !RemovalSteam.Client("Valve Corp. Other","Steam Client Bootstrapper","Steam.exe") &&
+            !RemovalSteam.Client("Valve Corp.","SteamVR",null) &&
+            !RemovalSteam.Client("Valve Corp.","Steam","other.exe"));
+        var alias=item with {Id="HKCU/steam app 00123",Name="Other",Hidden=true,Type="EXE",Restriction="blocked",
+            Uninstaller=null,Command="malformed",
+            Registration=registration with {Key="steam app 00123",Hive=RegistryHive.CurrentUser,View=RegistryView.Registry64}};
+        check("U15 Steam reserves the same AppID across views and spelling",item.Key==(alias with {Type="Steam"}).Key);
+        check("U15 Steam hidden malformed alias prevents selection and a false receipt",
+            !new RemovalCatalog([item,alias]).Current(item) && !new RemovalCatalog([alias]).Absent(item));
+        var badUri=alias with {Registration=registration with {Key="Other"},Command="bad steam://uninstall/00123 /s"};
+        check("U15 Steam malformed command claiming same game is not a clean receipt",
+            !new RemovalCatalog([item,badUri]).Current(item) && !new RemovalCatalog([badUri]).Absent(item));
+        check("U15 Steam never offers even an otherwise eligible residue",!RemovalFolder.Allowed(item));
+        int sent=0;
+        var before=new RemovalCatalog([item]);
+        ProcessStartInfo? launch=null;
+        var runner=new RemovalFlow((_,_)=>before,_=>AppPresence.Unknown,
+            (_,_)=>throw new InvalidOperationException("Steam must not wait for process exit."))
+        {
+            SendSteam=(start,_)=>{sent++;launch=start;},
+            ReadSteam=_=>new([])
+        };
+        var outcome=runner.RunAsync(before,item,true,default).GetAwaiter().GetResult();
+        check("U15 Steam sends once and confirms absent registration without residue",
+            outcome is {Removed:true,Residue:null} && sent==1);
+        check("U15 Steam direct file and exactly one canonical argument, no shell or elevation",
+            launch is {UseShellExecute:false,Arguments:"",Verb:""} && launch.FileName==client &&
+            launch.ArgumentList.SequenceEqual(["steam://uninstall/123"]));
+
+        RemovalResult Run(RemovalFlow flow,CancellationToken token=default,bool consent=true) =>
+            flow.RunAsync(before,item,consent,token).GetAwaiter().GetResult();
+        sent=0;
+        check("U15 Steam unconfirmed, canceled, stale or duplicate inventory never launches",
+            !Run(runner,consent:false).Removed && !Run(runner,new(true)).Removed &&
+            !Run(runner with {Read=(_,_)=>new([item with {Command="changed"}])}).Removed &&
+            !Run(runner with {Read=(_,_)=>new([item,alias])}).Removed && sent==0);
+        int reads=0;
+        var delayed=runner with {ReadSteam=_=>++reads==1 ? before : new([])};
+        check("U15 Steam polls while registration remains and sends only once",
+            Run(delayed).Removed && sent==1 && reads==2);
+        sent=0;
+        using var stop=new CancellationTokenSource();
+        var canceled=runner with {Pending=new(),ReadSteam=_=>{stop.Cancel();return new([]);}};
+        var moved=item with {Id=alias.Id,Registration=alias.Registration};
+        var elsewhere=new RemovalCatalog([moved]);
+        var retry=canceled with {Read=(_,_)=>elsewhere,ReadSteam=_=>new([])};
+        check("U15 Steam cancel during receipt blocks a resend even in a new hive",
+            !Run(canceled,stop.Token).Removed && !retry.RunAsync(elsewhere,moved,true,default).GetAwaiter().GetResult().Removed &&
+            sent==1 && canceled.Pending.ContainsKey(item.Key));
+        sent=0;
+        var partial=runner with {Pending=new(),ReadSteam=_=>new([],1)};
+        check("U15 Steam incomplete registry cannot confirm removal or retry",
+            !Run(partial).Removed && !Run(partial).Removed && sent==1);
+        sent=0;
+        var clock=new SteamClock();
+        var timeout=runner with {Pending=new(),Clock=clock,ReadSteam=_=>{clock.Minutes=10;return new([]);}};
+        var late=Run(timeout);
+        check("U15 Steam receipt at timeout is not accepted and cannot be resent",
+            !late.Removed && late.Message.Contains("10") && !Run(timeout).Removed && sent==1);
+        sent=0;
+        var lost=runner with {Pending=new(),SendSteam=(_,_)=>{sent++;throw new IOException();}};
+        check("U15 Steam lost dispatch cannot be resent",!Run(lost).Removed && !Run(lost).Removed && sent==1);
+        sent=0;
+        File.AppendAllText(client,"changed");
+        check("U15 Steam changed client never launches",!Run(runner).Removed && sent==0);
+    }
+
+    private sealed class SteamClock : TimeProvider
+    {
+        internal int Minutes { get; set; }
+        public override long TimestampFrequency=>TimeSpan.TicksPerSecond;
+        public override long GetTimestamp()=>TimeSpan.FromMinutes(Minutes).Ticks;
     }
 
     private static void CheckFolder(Action<string,bool> check)

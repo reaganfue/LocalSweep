@@ -91,6 +91,7 @@ public partial class ExtendedWindow : Window
 
     private readonly bool enabled;
     private readonly Exclusions excluded;
+    private readonly string[] savedProjects;
     private readonly TargetSpec[]? fixedItems;
     private Line[] all=[],visible=[];
     private int selected;
@@ -104,13 +105,16 @@ public partial class ExtendedWindow : Window
         this.enabled=enabled;
         this.excluded=excluded;
         fixedItems=items;
-        var available=projects.Length==0 ? ExtendedSearch.DefaultProjects() : projects;
+        savedProjects=projects.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        AllProjects.Content=$"掃描全部常用位置（{savedProjects.Length} 處）";
+        AllProjects.ToolTip=string.Join(Environment.NewLine,savedProjects);
+        var available=savedProjects.Length==0 ? ExtendedSearch.DefaultProjects() : savedProjects;
         Root.ItemsSource=available;
         Root.Text=projects.FirstOrDefault() ?? (path.Length==0 ? available.FirstOrDefault() ?? "" : path);
         Mode.SelectedIndex=items!=null ? 3 : initial;
         Mode.IsEnabled=items==null;
         Mode.SelectionChanged+=(_,_)=>Reset();
-        foreach (var option in new[]{SystemScope,Media,Shaders,Electron,NvidiaOta,AI,Packages,VirtualDisks,UnityLibrary})
+        foreach (var option in new[]{SystemScope,Media,Shaders,Electron,NvidiaOta,AI,Packages,VirtualDisks,UnityLibrary,AllProjects})
         {
             option.Checked+=(_,_)=>Reset();
             option.Unchecked+=(_,_)=>Reset();
@@ -136,12 +140,16 @@ public partial class ExtendedWindow : Window
         };
         Flags.Visibility=ExtraFlags.Visibility=Mode.SelectedIndex==0 ? Visibility.Visible : Visibility.Collapsed;
         Folders.Visibility=UnityLibrary.Visibility=Mode.SelectedIndex==1 ? Visibility.Visible : Visibility.Collapsed;
+        AllProjects.Visibility=Mode.SelectedIndex==1 && savedProjects.Length>1 ? Visibility.Visible : Visibility.Collapsed;
+        if(Mode.SelectedIndex==1 && AllProjects.IsChecked==true)
+            Hint.Text=$"掃描已儲存的 {savedProjects.Length} 個位置，重複路徑只列一次。回收時請按磁碟分批。";
         ApplyFilter();
     }
     private void Refresh()
     {
         bool idle=pending==null;
-        CloseAction.IsEnabled=Scan.IsEnabled=Flags.IsEnabled=Folders.IsEnabled=Results.IsEnabled=Search.IsEnabled=idle;
+        CloseAction.IsEnabled=Scan.IsEnabled=Flags.IsEnabled=AllProjects.IsEnabled=Results.IsEnabled=Search.IsEnabled=idle;
+        Folders.IsEnabled=idle && AllProjects.IsChecked!=true;
         UnityLibrary.IsEnabled=ExtraFlags.IsEnabled=Guide.IsEnabled=idle;
         NvidiaOta.IsEnabled=SystemScope.IsChecked==true;
         Mode.IsEnabled=idle && fixedItems==null;
@@ -194,7 +202,7 @@ public partial class ExtendedWindow : Window
         if(pending!=null) return;
         Reset();
         int mode=Mode.SelectedIndex;
-        string path=Root.Text;
+        string[] paths=mode==1 && AllProjects.IsChecked==true ? savedProjects : [Root.Text];
         bool system=SystemScope.IsChecked==true,media=Media.IsChecked==true;
         var options=new ExtendedOptions(Shaders:Shaders.IsChecked==true,Packages:Packages.IsChecked==true,
             AI:AI.IsChecked==true,Electron:Electron.IsChecked==true,Nvidia:NvidiaOta.IsChecked==true,
@@ -206,7 +214,7 @@ public partial class ExtendedWindow : Window
         try
         {
             var rows=await Task.Run(()=>ExtendedSearch.Filter(fixedItems ??
-                ExtendedSearch.Find(mode,path,system,media,stop.Token,options),excluded).Select(spec=>
+                paths.SelectMany(path=>ExtendedSearch.Find(mode,path,system,media,stop.Token,options)),excluded).Select(spec=>
                 {
                     stop.Token.ThrowIfCancellationRequested();
                     return new Line(spec,value=>{selected+=value?1:-1; Refresh();});

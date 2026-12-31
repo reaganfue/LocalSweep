@@ -53,6 +53,7 @@
                             <TextBlock x:Name="Memory" Style="{StaticResource Headline}" Text="記憶體"/>
                             <ProgressBar x:Name="MemoryBar" Style="{StaticResource Meter}" Margin="0,10,0,2"/>
                             <TextBlock x:Name="Available" Style="{StaticResource Value}"/>
+                            <TextBlock x:Name="MemoryAlert" Style="{StaticResource Value}" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
                 </UniformGrid>

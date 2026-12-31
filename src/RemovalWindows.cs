@@ -18,11 +18,54 @@ internal static class RemovalWindows
     internal static bool SafeText(string text) => text.Length<=1024 &&
         !text.Any(ch=>char.IsControl(ch) || char.GetUnicodeCategory(ch)==System.Globalization.UnicodeCategory.Format);
 
-    internal static RemovalCatalog Read(bool packages,CancellationToken token)
+    internal static RemovalCatalog Read(bool packages,CancellationToken token) => ReadCore(packages,true,token);
+
+    // A Steam receipt needs the complete registration set, including hidden
+    // entries and aliases, but no package, MSI, executable or folder inspection.
+    internal static RemovalCatalog ReadSteam(CancellationToken token) => ReadCore(false,false,token);
+
+    internal static RemovalItem Prepare(RemovalItem item,Func<string,RemovalExecutable?> verifyClient)
+    {
+        if (!item.CanSelect || item.Registration is not { } row) return item;
+        if (item.Hidden || !row.Visible || ProtectedName(row.Name))
+            return item with {Restriction="系統元件或受保護的程式"};
+        if (!SafeText(row.Name+row.Publisher+row.Version+row.Key) || string.IsNullOrWhiteSpace(row.Publisher))
+            return item with {Restriction="名稱、版本或發行者無法核實"};
+        if (item.Command.Length==0) return item with {Restriction="缺少解除安裝登錄"};
+        if (row.Key.StartsWith("Steam App ",StringComparison.OrdinalIgnoreCase))
+        {
+            item=item with {Type="Steam"};
+            if (RemovalSteam.Parse(item) is not { } target)
+                return item with {Restriction="Steam AppID 與解除安裝網址不符，或指令格式有誤"};
+            if (RemovalFlow.Session.ContainsKey(item.Key))
+                return item with {Restriction="先前已交由 Steam 處理，結果未確認。本次工作階段不重送。"};
+            if (verifyClient(target.File) is not { } client)
+                return item with {Restriction="無法核實 Steam 安裝路徑、Valve 簽章或權限，請用一般權限開啟 Steam 處理"};
+            return item with {Uninstaller=client with {Switch=target.Uri}};
+        }
+        if (string.IsNullOrWhiteSpace(row.Version)) return item with {Restriction="名稱、版本或發行者無法核實"};
+        if (row.WindowsInstaller)
+        {
+            if (row.Hive!=RegistryHive.LocalMachine || !Guid.TryParseExact(row.Key,"B",out var code) ||
+                code==Guid.Empty || Product(item)!=AppPresence.Present)
+                return item with {Restriction="無法核實本機 MSI 登錄"};
+            return item;
+        }
+        return RemovalExecutable.Verify(item) is { } executable ? item with {Uninstaller=executable} :
+            item with {Restriction="無法核實解除程式的路徑、參數、簽章或權限"};
+    }
+
+    private static RemovalCatalog ReadCore(bool packages,bool verify,CancellationToken token)
     {
         var source=AppsWindows.Services().Read(token);
         int errors=source.Errors;
         var entries=new List<RemovalItem>();
+        var clients=new Dictionary<string,RemovalExecutable?>(StringComparer.OrdinalIgnoreCase);
+        RemovalExecutable? VerifyClient(string path)
+        {
+            if (!clients.TryGetValue(path,out var result)) clients[path]=result=RemovalSteam.Verify(path);
+            return result;
+        }
         foreach (var row in source.Items)
         {
             token.ThrowIfCancellationRequested();
@@ -40,17 +83,19 @@ internal static class RemovalWindows
                     continue;
                 }
                 string command=Text("UninstallString");
+                string id=$"{row.Hive}\\{row.View}\\{row.Key}";
+                if (!verify)
+                {
+                    entries.Add(new RemovalItem(row.Name,id,row.Source,row.Version,row.Publisher,"",null,"EXE")
+                        {Registration=row,Hidden=true,Command=command});
+                    continue;
+                }
                 string location=Text("InstallLocation");
                 string path=RemovalFolder.Normalize(location);
                 bool hidden=!row.Visible || Value("SystemComponent") is not (null or 0) ||
                     Value("ParentKeyName")!=null || Regex.IsMatch(Text("ReleaseType"),"Update|Hotfix",RegexOptions.IgnoreCase) ||
                     Regex.IsMatch(row.Key,@"^KB\d+$",RegexOptions.IgnoreCase);
-                string reason=hidden || Value("NoRemove") is not (null or 0) || ProtectedName(row.Name) ?
-                    "系統元件或受保護的程式" :
-                    !SafeText(row.Name+row.Publisher+row.Version+row.Key) || string.IsNullOrWhiteSpace(row.Publisher) ||
-                    string.IsNullOrWhiteSpace(row.Version) ? "名稱、版本或發行者無法核實" :
-                    command.Length==0 ? "缺少解除安裝登錄" : "";
-                string id=$"{row.Hive}\\{row.View}\\{row.Key}";
+                string reason=Value("NoRemove") is not (null or 0) ? "系統元件或受保護的程式" : "";
                 var item=new RemovalItem(row.Name,id,row.Source,row.Version,row.Publisher,path,
                     row.Bytes is >0 and <=10L*1024*1024*1024 ? row.Bytes : null,row.WindowsInstaller ? "MSI" : "EXE",reason)
                 {
@@ -58,19 +103,7 @@ internal static class RemovalWindows
                     UnclearLocation=location.Length!=0 && path.Length==0,
                     OwnerParent=path.Length==0 ? RemovalFolder.UncertainParent(location) : ""
                 };
-                if (item.CanSelect)
-                {
-                    if (row.WindowsInstaller)
-                    {
-                        if (row.Hive!=RegistryHive.LocalMachine || !Guid.TryParseExact(row.Key,"B",out var code) ||
-                            code==Guid.Empty || Product(item)!=AppPresence.Present)
-                            item=item with {Restriction="無法核實本機 MSI 登錄"};
-                    }
-                    else if (RemovalExecutable.Verify(item) is { } executable)
-                        item=item with {Uninstaller=executable};
-                    else item=item with {Restriction="無法核實解除程式的路徑、參數、簽章或權限"};
-                }
-                entries.Add(item);
+                entries.Add(Prepare(item,VerifyClient));
             }
             catch (Exception ex) when (FileInventory.ReadFailure(ex) || ex is System.Security.SecurityException)
             {

@@ -13,7 +13,10 @@ internal sealed record MaintenancePreview(DateTimeOffset CapturedAt,bool Adminis
 internal sealed record MaintenanceItem(string Id,string Name,string Impact,string Operation,
     bool Changes,bool Admin,bool NeedsPower=false,string? Volume=null,string? Blocked=null)
 {
-    public string Section => Changes ? "變更系統" : Admin ? "進階診斷" : "一般診斷";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanBatch => MaintenanceBatch.Allows(Id);
+    public string Section => OwnerCache.IsOwner(Id) ? "進階快取 · 僅能單項執行" :
+        Changes ? "變更系統" : Admin ? "進階診斷" : "一般診斷";
     public string Requirements => string.Join(" · ",new[] { Changes ? "變更系統" : "診斷",Admin ? "需系統管理員" : "一般權限",
         NeedsPower ? "需外接電源及健康磁碟" : null }.Where(s=>s!=null));
 }
@@ -55,7 +58,7 @@ internal static partial class MaintenanceService
             new("disk-health","磁碟健康","檢查所有實體磁碟。若有警告或異常，請先備份。","Get-PhysicalDisk",false,false),
             new("startup","啟動項目","統計本機與使用者 Run 登錄及個人啟動資料夾。可能含停用項目，不讀取或啟動指令。","Run 與 Startup 計數",false,false),
             new("windows-update","Windows Update","只查本機更新目錄，資料可能過時。不連線下載或安裝。","Microsoft.Update.Session · Offline",false,false),
-            new("delivery","傳遞最佳化快取","計算已完成且未釘選的快取。此診斷不移除檔案。若要處理，請在 Windows 儲存空間的暫存檔案中另外確認。Windows 不套用這裡的排除清單，也無法從清理紀錄復原。","MSFT_DeliveryOptimizationFile · 本機盤點",false,false),
+            new("delivery","傳遞最佳化快取","盤點已下載或正在分享、未釘選的快取，不會移除檔案。若要清除已完成項目，請選「進階快取」。","MSFT_DeliveryOptimizationFile · 本機盤點",false,false),
             new("dism","DISM 映像健康","只檢查映像損毀標記。若可修復，請先備份並另行安排修復。","Repair-WindowsImage -Online -CheckHealth",false,true),
             new("dns","重新整理 DNS","清空本機名稱解析快取。下次查詢可能較慢，使用中的程式可能立即重建快取。","Clear-DnsClientCache",true,true),
             new("arp","清除 ARP 快取","清除 IPv4 位址對應，可能短暫影響連線。遠端操作請先確認有替代連線。","netsh interface ip delete arpcache",true,true)

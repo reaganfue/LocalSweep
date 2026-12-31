@@ -3,7 +3,8 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cmd=Join-Path $root 'LocalSweep.cmd'
 if (!(Test-Path -LiteralPath $cmd -PathType Leaf)) { throw 'Missing repository root LocalSweep.cmd' }
-$build=if (Test-Path -LiteralPath "$root\artifacts\ux-ready") { 'ux-ready\artifacts\build-ci' }
+$build=if (Test-Path -LiteralPath "$root\artifacts\build-parity01") { 'build-parity01' }
+       elseif (Test-Path -LiteralPath "$root\artifacts\ux-ready") { 'ux-ready\artifacts\build-ci' }
        elseif (Test-Path -LiteralPath "$root\artifacts\build-v2201") { 'build-v2201' } else { 'build-ci' }
 $expected="$root\artifacts\$build\app"
 $prior=$env:LOCALSWEEP_CHECK_ONLY
@@ -93,6 +94,8 @@ try {
 
     $null=New-Item -ItemType Directory -Path "$tmp\artifacts\ux-ready"
     Assert-LauncherRefusal 'incomplete new GUI must not fall back to v2201' 'build-ci'
+    $null=New-Item -ItemType Directory -Path "$tmp\artifacts\build-parity01"
+    Assert-LauncherRefusal 'incomplete parity build must not fall back to earlier candidates' 'build-parity01'
 
     $result=@(& $cmd)
     if ($LASTEXITCODE -or !($result -like 'PASS LocalSweep 1.0.1 - 9 files*')) {

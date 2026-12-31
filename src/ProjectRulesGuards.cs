@@ -13,7 +13,7 @@ internal static partial class ProjectRules
     private static extern SafeFileHandle CreateFileW(string filename,uint access,FileShare share,
         nint security,FileMode disposition,uint flags,nint template);
 
-    private static bool Free(string path,bool directory)
+    internal static bool Free(string path,bool directory)
     {
         // Probe only. No delete disposition and no writes. Exclusive access also
         // detects a working directory and mapped modules without a visible handle.
@@ -83,6 +83,10 @@ internal static partial class ProjectRules
         }
         return false;
     }
+
+    internal static bool NodeIdle(string root) => ProcessPaths() is { Length:>0 } paths &&
+        !NamesPath(paths,root) && !paths.Any(p=>p.EndsWith(@"\node.exe",Ignore) ||
+            p.EndsWith(@"\pnpm.exe",Ignore) || p.EndsWith(@"\npm.exe",Ignore));
 
     internal static bool UpdateIdle(string root) => ProcessPaths() is { Length:>0 } paths &&
         !NamesPath(paths,root) && !paths.Any(p=>p.EndsWith(@"\NVIDIA App.exe",Ignore));

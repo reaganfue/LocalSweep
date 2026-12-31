@@ -96,6 +96,8 @@ public partial class StatusWindow : Window
         Cores.Text=string.Join("    ",data.LogicalCpuPercent.Select((v,i)=>$"#{i}  {Percent(v)}"));
         Memory.Text=$"記憶體   {Percent(data.MemoryPercent)}";
         Meter(MemoryBar,data.MemoryPercent);
+        MemoryAlert.Text=data.MemoryDiagnosis ?? "";
+        MemoryAlert.Visibility=data.MemoryDiagnosis==null ? Visibility.Collapsed : Visibility.Visible;
         Available.Text=$"可用 {Size(data.AvailableMemoryBytes)}  /  共 {Size(data.TotalMemoryBytes)}";
         Activity.Text=$"讀取 {Rate(data.ReadBytesPerSecond)}    寫入 {Rate(data.WriteBytesPerSecond)}";
         Volumes.Text=data.Drives.Count==0 ? "無可用資料" : string.Join("\n",data.Drives.Select(d=>

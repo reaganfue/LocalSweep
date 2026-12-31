@@ -33,6 +33,28 @@ internal static partial class ProjectRules
         return true;
     }
 
+    private static bool InsideUnityTree(string path)
+    {
+        for (DirectoryInfo? dir=new(path); dir!=null; dir=dir.Parent)
+        {
+            if (dir.Name.ToLowerInvariant() is not ("assets" or "library" or "temp" or "packages") ||
+                dir.Parent is not { } parent) continue;
+            try
+            {
+                var assets=Path.Combine(parent.FullName,"Assets");
+                var settings=Path.Combine(parent.FullName,"ProjectSettings");
+                var version=Path.Combine(settings,"ProjectVersion.txt");
+                if (!Exists(assets) || !Exists(settings)) continue;
+                const FileAttributes normal=FileAttributes.Directory|FileInventory.Skip;
+                if ((File.GetAttributes(assets)&normal)!=FileAttributes.Directory ||
+                    (File.GetAttributes(settings)&normal)!=FileAttributes.Directory) return true;
+                if (Exists(version)) return true;
+            }
+            catch (Exception e) when (ExtendedRules.ReadFailure(e)) { return true; }
+        }
+        return false;
+    }
+
     private static bool ProjectMarker(FileInfo file) =>
         (file.Attributes&FileInventory.Skip)==0 && (file.Name.ToLowerInvariant() is "package.json" or
             "composer.json" or "cargo.toml" or "go.mod" or "pom.xml" or "build.gradle" or "build.gradle.kts" or
@@ -53,7 +75,7 @@ internal static partial class ProjectRules
         while (pending.TryPop(out var next))
         {
             token.ThrowIfCancellationRequested();
-            if (!SafeProject(next.Path,roots)) continue;
+            if (!SafeProject(next.Path,roots) || InsideUnityTree(next.Path)) continue;
             var candidates=new List<FileSystemInfo>();
             bool project=false;
             try
@@ -110,7 +132,8 @@ internal static partial class ProjectRules
         {
             try
             {
-                if (!SafeProject(Project,RuleRoots.Current) || !Scanner.Within(Project,Root) ||
+                if (!SafeProject(Project,RuleRoots.Current) || InsideUnityTree(Project) ||
+                    !Scanner.Within(Project,Root) ||
                     !Project.Equals(Path.GetDirectoryName(Target),Ignore) || FileIdentity.Read(Root,directory:true)!=RootId ||
                     FileIdentity.Read(Project,directory:true)!=ProjectId || FileIdentity.Read(Target,directory:Directory)!=TargetId)
                     return Unknown;

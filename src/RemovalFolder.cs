@@ -33,7 +33,7 @@ internal sealed record RemovalFolder(string Path,FileIdentity Identity,DateTime 
 
     internal static bool Allowed(RemovalItem item,bool forLaunch=false)
     {
-        if (item.Path.Length==0 || Normalize(item.Path)!=item.Path || item.Registration==null ||
+        if (item.Type=="Steam" || item.Path.Length==0 || Normalize(item.Path)!=item.Path || item.Registration==null ||
             ProtectedPaths.IsSensitiveTree(item.Path) || Scanner.Within(AppContext.BaseDirectory,item.Path) ||
             item.Path.Contains('~')) return false;
         string leaf=IOPath.GetFileName(item.Path);

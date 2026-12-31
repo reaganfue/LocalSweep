@@ -133,7 +133,10 @@ public partial class MainWindow
             else if(sender==NavStatus) new StatusWindow{Owner=this}.ShowDialog();
             else if(sender==NavMaintenance)
             {
-                var view=new MaintenanceWindow(recycleBin is WindowsRecycleBin){Owner=this};
+                var view=new MaintenanceWindow(recycleBin is WindowsRecycleBin)
+                {
+                    Owner=this, CacheExclusions=archive.Warning==null ? review.CopyExclusions() : null
+                };
                 view.ShowDialog();
                 Remember("系統維護",view.CompletedResults.Select(r=>new EventItem(r.Id,0,r.State,r.Detail)));
             }
