@@ -3,16 +3,24 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot\PackageInput.ps1"
 
 $artifacts=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts'
-$build=Join-Path $artifacts 'build-v2201'
-if (Test-Path -LiteralPath $build) {
+$ready=Join-Path $artifacts 'ux-ready'
+$guiDigest='A9AEE756455FC0BB9405491B22BB0340AFFF1C53F48C7AD5CC559D05DE513E89'
+if (Test-Path -LiteralPath $ready) {
+    $build=Join-Path $ready 'artifacts\build-ci'
+    $digest=$guiDigest
+} elseif (Test-Path -LiteralPath "$artifacts\build-v2201") {
+    $build=Join-Path $artifacts 'build-v2201'
     $digest='CEF429FA1D6F24DE1E79397B5C00C553BF5BEAE7E7F8F497A928E0C6A65219E1'
 } else {
     $build=Join-Path $artifacts 'build-ci'
-    $digest='80E2E449BAD41FCB57CE8BE9278BAB7589F404FBAAAFBA846B9A61D7315403A8'
+    $digest=@(
+        '80E2E449BAD41FCB57CE8BE9278BAB7589F404FBAAAFBA846B9A61D7315403A8'
+        $guiDigest
+    )
 }
 # Do not try another build if the selected one is incomplete or changed.
 if (!(Test-Path -LiteralPath $build -PathType Container)) {
-    throw '找不到候選套件。請依 README.md 準備 artifacts\build-ci 內的 app 與 release\manifest.json。'
+    throw "找不到候選套件。請確認 $build 內的 app 與 release\manifest.json。"
 }
 $app=Assert-PackageDirectory "$build\app"
 $release=Assert-PackageDirectory "$build\release"
@@ -24,7 +32,7 @@ $bytes=[IO.File]::ReadAllBytes($manifest.FullName)
 $inputStream=[IO.MemoryStream]::new($bytes,$false)
 try { $hash=(Get-FileHash -InputStream $inputStream -Algorithm SHA256).Hash }
 finally { $inputStream.Dispose() }
-if ($hash -cne $digest) { throw 'manifest.json 與核准的候選版本不符。' }
+if ($digest -cnotcontains $hash) { throw 'manifest.json 與核准的候選版本不符。' }
 
 $package=[Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
 # Keep the same files open for shared reading only from validation through

@@ -110,6 +110,19 @@ internal static class WindowChecks
                         if (window.FindName(name) is not FrameworkElement { IsVisible:true }) missing.Add(name);
                     Require(missing.Count==0,"D8 A9 L10 visible entries"+
                         (missing.Count>0 ? ", missing "+string.Join(",",missing) : ""));
+                    if (Environment.GetCommandLineArgs().Contains("--files-only"))
+                    {
+                        await FilesWindowChecks.Run(Require,Click,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--maintenance-only"))
+                    {
+                        MaintenanceChecks.Run((name,result)=>Require(result,name));
+                        await MaintenanceChecks.RunWindows((name,result)=>Require(result,name),Save);
+                        ok=true;
+                        return;
+                    }
                     if (Environment.GetCommandLineArgs().Contains("--features-only"))
                     {
                         await DeepWindowChecks.Run(Require,Click,Save);

@@ -43,6 +43,17 @@ internal sealed class ScopeProof
     internal static bool Elevated() =>
         new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 
+    private static bool InProfile(string path,string profile)=>profile.Length!=0 &&
+        Scanner.Within(path,profile) && !Scanner.Within(path,Path.Combine(profile,"AppData")) &&
+        !Scanner.Within(Path.Combine(profile,"Downloads"),path) &&
+        !Scanner.Within(Path.Combine(profile,"OneDrive"),path);
+
+    // Cheap preview only. Capture still checks the live drive, ancestors, handles and pair.
+    private static readonly string Profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    internal static bool CanReview(IndexedFile file,Exclusions excluded) =>
+        (file.Attributes & FileAttributes.ReadOnly)==0 && InProfile(file.Path,Profile) &&
+        !excluded.Matches(file.Path) && !ProtectedPaths.Contains(file.Path,new Rule(Path.GetPathRoot(file.Path)!,"",""));
+
     internal static ScopeProof Capture(TargetSpec source,Exclusions exclusions,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -87,9 +98,7 @@ internal sealed class ScopeProof
         if (source.Kind==ReviewKind.Analysis)
         {
             string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!Scanner.Within(path,profile) || Scanner.Within(path,Path.Combine(profile,"AppData")) ||
-                Scanner.Within(Path.Combine(profile,"Downloads"),path) ||
-                Scanner.Within(Path.Combine(profile,"OneDrive"),path)) return false;
+            if (!InProfile(path,profile)) return false;
         }
         token.ThrowIfCancellationRequested();
         return source.VerifyPair==null ? source.StillValid() : !source.Directory && source.Kind==ReviewKind.Analysis;

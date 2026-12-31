@@ -18,6 +18,7 @@ public partial class AppsPage : UserControl
 
     internal event Action<string>? PreviewRequested;
     internal bool IsWorking => running!=null;
+    internal bool UninstallPending {get;private set;}
     internal void EnableWindows() => Configure(AppsWindows.Services());
     internal void Configure(AppServices source) => services=source;
 
@@ -184,14 +185,21 @@ public partial class AppsPage : UserControl
 
     private async void Handoff()
     {
-        if (confirming is not { } selected || IsWorking || services is not { } source) return;
+        if (!Confirm.IsEnabled || UninstallPending || confirming is not { } selected || IsWorking || services is not { } source) return;
         CloseConfirmation();
         if (!ReferenceEquals(selected,InstalledList.SelectedItem) || needsRefresh || showCaches) return;
         var original=inventory;
         pending=selected;
         needsRefresh=true;
         Describe();
-        await Run("正在核對所選程式…",token=>source.Uninstall(original,selected,true,token),result=>
+        UninstallPending=true;
+        try
+        {
+            await Run("正在核對所選程式…",token=>source.Uninstall(original,selected,true,token),ReportResult,canCancel:false);
+        }
+        finally { UninstallPending=false; }
+
+        void ReportResult(AppDispatch result)
         {
             if (result is AppDispatch.Stale or AppDispatch.Cancelled) pending=null;
             Report(result switch
@@ -203,7 +211,7 @@ public partial class AppsPage : UserControl
                 _=>"無法確認 Windows 是否已啟動，請先檢查系統視窗並重新整理。"
             });
             Describe();
-        },canCancel:false);
+        }
     }
 
     private async Task Run<T>(string label,Func<CancellationToken,T> read,Action<T> publish,bool canCancel=true)

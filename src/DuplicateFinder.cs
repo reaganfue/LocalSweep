@@ -17,13 +17,14 @@ internal sealed record DuplicateGroup(IndexedFile[] Files,string Digest)
         bool Verify(CancellationToken token)=>DuplicateFinder.Verify(candidate,keeper,Digest,token);
         return new(candidate.Path,"重複檔案","保留檔案："+keeper.Path+"。只回收所選副本，兩份內容及身分須與比對時一致。",
             false,()=>Verify(default),ReviewKind.Analysis)
-            { VerifyPair=(path,token)=>path==candidate.Path && Verify(token) };
+            { InventoryBytes=candidate.Size,VerifyPair=(path,token)=>path==candidate.Path && Verify(token) };
     }
 }
 
 internal sealed record DuplicateResult(DuplicateGroup[] Groups,int Skipped)
 {
     internal long RedundantBytes => Groups.Sum(group=>group.RedundantBytes);
+    internal int InventoryOnly {get;init;}
 }
 
 internal static class DuplicateFinder
@@ -55,10 +56,12 @@ internal static class DuplicateFinder
         {
             progress?.Report("正在依檔案大小分組…");
             var sizes=new Dictionary<long,List<IndexedFile>>();
+            int inventoryOnly=0;
             foreach (var file in inventory.Files)
             {
                 token.ThrowIfCancellationRequested();
-                if (file.Size<minimum || ProtectedPaths.NoRead(file.Path) || ProtectedPaths.InventoryOnly(file.Path)) continue;
+                if (file.Size<minimum || ProtectedPaths.NoRead(file.Path)) continue;
+                if (ProtectedPaths.InventoryOnly(file.Path)) { inventoryOnly++;continue; }
                 if (!sizes.TryGetValue(file.Size,out var bucket)) sizes.Add(file.Size,bucket=[]);
                 bucket.Add(file);
             }
@@ -103,7 +106,8 @@ internal static class DuplicateFinder
                 }
                 if (valid.Count>1) current.Add(new(valid.ToArray(),group.Digest));
             }
-            var result=new DuplicateResult(current.OrderByDescending(g=>g.RedundantBytes).ToArray(),failed.Count);
+            var result=new DuplicateResult(current.OrderByDescending(g=>g.RedundantBytes).ToArray(),failed.Count)
+                {InventoryOnly=inventoryOnly};
             token.ThrowIfCancellationRequested();
             return result;
         }

@@ -1,5 +1,26 @@
 # Mole Windows 與 LocalSweep 的功能對照
 
+## 1.0.1 工作版複查
+
+**尚未完全對齊。** 本次以 [Mole Windows 55f36fe 的命令清單](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L64-L99) 和 [LocalSweep 命令路由](src/CommandRouter.cs) 逐項查入口，再追到實際執行端。[相對舊基準的變動](https://github.com/tw93/Mole/compare/11b333259730142e9ae6ef906a1fad386c184d1e...55f36feed45af8dccee4dad237634c8d1a64187b) 不會自動進入 LocalSweep。下表是原始碼比對，沒有在主機執行清理、解除安裝、提權或修復。既有三段 Windows 11 回執不涵蓋本次 GUI 變更。
+
+| 上游指令 | LocalSweep 目前能做的事與差距 |
+| --- | --- |
+| [clean](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/lib/clean/system.ps1#L356-L397) | [清理規則](src/ExtendedRules.cs)可預覽與回收。傳遞最佳化只做盤點，再交給 Windows 設定。沒有照搬上游服務清除及 [npm、pnpm 快取命令](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/lib/clean/dev.ps1#L251-L252)。 |
+| [uninstall](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/uninstall.ps1#L814-L825) | [解除安裝](src/RemovalService.cs)支援特定 MSI、EXE 及 AppX 與受限殘留清理，未實作 Steam URI 交接。 |
+| [optimize](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/optimize.ps1#L797-L825) | [系統維護](src/MaintenanceService.cs)逐項執行，GUI 可針對單項請求管理員權限。沒有一次執行整套維護，真實 UAC 仍待隔離客體驗收。 |
+| [analyze](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/analyze/update.go#L834-L1009) | [分析引擎](engine/NOTICE.txt)固定使用 V1.48.0-windows 的 JSON 介面。[空間分析](src/FilesPage.xaml.cs)另做清單、分布圖和重複群組，沒有完整移植上游互動式多選開啟、檔案總管定位與預覽。 |
+| [status](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/status/metrics.go#L505-L515) | [監控](src/StatusSampler.cs)主要顯示 CPU 排序前五個程序。未對齊上游從完整樣本另取最高記憶體程序做[壓力診斷](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/cmd/status/diagnosis.go#L15-L32)的行為。 |
+| [purge](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/purge.ps1#L600-L623) | [專案辨識](src/ProjectRules.cs)依專案標記、路徑與內容限制，沒有同等的 Unity 專案子樹略過邏輯。clean 和 purge 在上游可永久刪除，LocalSweep 限回收，保留此差異。[上游刪除說明](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L122-L125) |
+| [installer](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/bin/installer.ps1#L34-L42) | [下載目錄 MSI 盤點](src/ExtendedRules.cs)同樣採 14 天、最多讀取 4,096 筆及檢查最大的 128 份候選。未驗證每一種 MSI 和重導目錄都會得到相同結果。 |
+| [history](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L122-L125) | [本機紀錄](src/LocalArchive.cs)預設留在記憶體，可選擇保存。上游預設寫入操作日誌。 |
+| [update](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L64-L78) | [更新檢查](src/UpgradeClient.cs)面向 LocalSweep 公開版本與自身的安裝驗證流程，未沿用 Mole 腳本更新機制。 |
+| [remove](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L64-L99) | 由 LocalSweep 自身的 MSI／Windows 移除流程處理，不負責刪除 Mole 的安裝、設定或命令別名。 |
+
+本次只重整既有 GUI。維護參考 [Microsoft 的 UAC 操作指引](https://learn.microsoft.com/en-us/windows/win32/uxguide/winenv-uac)，需要提升權限的按鈕顯示盾牌。重複檔參考 [dupeGuru 保留參照檔](https://github.com/arsenetar/dupeguru/blob/master/help/en/results.rst) 及 [Czkawka 偏好資料夾討論](https://github.com/qarmin/czkawka/discussions/680)，指定保留檔後才開放其餘副本核對，避免自動猜測要刪哪一份。
+
+## 歷史基準與各項既有測試
+
 基準為 [tw93/Mole 的 Windows 分支固定提交 11b3332](https://github.com/tw93/Mole/blob/11b333259730142e9ae6ef906a1fad386c184d1e/README.md) 和本機 LocalSweep 1.0.0 候選版。這裡比對的是公開 Windows 命令、操作結果及保護範圍，不含 macOS、商業版或後續提交。實際隨附的分析引擎版本為 [V1.48.0-windows](engine/NOTICE.txt)。
 
 **七個主要工具都有 GUI 對應入口，仍有行為差異。** 下表把「能做什麼」與「驗到了什麼」分開。原版依固定提交的原始碼核對，沒有在使用者電腦上執行 Mole 的寫入指令。沒有宣稱每個第三方程式、每種媒體或每條快取路徑都已實機比對。

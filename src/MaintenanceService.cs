@@ -13,6 +13,7 @@ internal sealed record MaintenancePreview(DateTimeOffset CapturedAt,bool Adminis
 internal sealed record MaintenanceItem(string Id,string Name,string Impact,string Operation,
     bool Changes,bool Admin,bool NeedsPower=false,string? Volume=null,string? Blocked=null)
 {
+    public string Section => Changes ? "變更系統" : Admin ? "進階診斷" : "一般診斷";
     public string Requirements => string.Join(" · ",new[] { Changes ? "變更系統" : "診斷",Admin ? "需系統管理員" : "一般權限",
         NeedsPower ? "需外接電源及健康磁碟" : null }.Where(s=>s!=null));
 }
@@ -39,7 +40,10 @@ internal static partial class MaintenanceService
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    internal static MaintenancePreview Preview()
+    internal static MaintenancePreview Preview() => ReadPreview(false);
+    internal static MaintenancePreview WindowPreview() => ReadPreview(true);
+
+    private static MaintenancePreview ReadPreview(bool forWindow)
     {
         var warnings=new HashSet<string>();
         var drives=StatusSampler.Drives(warnings,CancellationToken.None);
@@ -71,7 +75,33 @@ internal static partial class MaintenanceService
         items.Add(new("sfc","SFC 系統檔案檢查","掃描並自動修復受保護的 Windows 檔案，可能耗時數十分鐘。請先儲存工作，完成後查看 CBS 記錄。",
             "sfc.exe /scannow",true,true));
         return new(DateTimeOffset.Now,admin,power,Environment.TickCount64/1000,memory.Total,memory.Available,
-            drives,warnings.ToArray(),items.Select(i=>i with { Blocked=Restriction(i,true,admin,power) }).ToArray());
+            drives,warnings.ToArray(),items.Select(i=>i with { Blocked=Restriction(i,true,admin || forWindow,power) }).ToArray());
+    }
+
+    internal static string? WindowRestriction(MaintenanceItem item,bool allowChanges,MaintenancePreview data)
+    {
+        if (Restriction(item,allowChanges,true,data.ExternalPower) is {} reason) return reason;
+        if (!item.Admin || data.Administrator) return null;
+        if (!allowChanges) return "唯讀模式無法要求系統管理員權限。";
+        return MaintenanceElevation.Supports(item) ? null : "無法確認這個項目或磁碟身分，請重新整理。";
+    }
+
+    internal static async Task<MaintenanceResult> RunElevatedAsync(MaintenanceItem item,bool allowChanges,
+        CancellationToken token)
+    {
+        if (!allowChanges || !MaintenanceElevation.Supports(item))
+            return new(item.Id,"Blocked",null,"這個項目無法要求系統管理員權限。");
+        if (Interlocked.CompareExchange(ref busy,1,0)!=0)
+            return new(item.Id,"Blocked",null,"尚有執行中的工作。");
+        try
+        {
+            if (Restriction(item,allowChanges,true,StatusCounters.Power().Online) is {} reason)
+                return new(item.Id,"Blocked",null,reason);
+            var result=await MaintenanceElevation.RequestAsync(item,token).ConfigureAwait(false);
+            if (item.Changes && result.State=="Unknown") unresolved=true;
+            return result;
+        }
+        finally { Interlocked.Exchange(ref busy,0); }
     }
 
     internal static string? Restriction(MaintenanceItem item,bool allowChanges,bool admin,bool? power)

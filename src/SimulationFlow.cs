@@ -7,10 +7,30 @@ public partial class MainWindow
 {
     private bool simulating;
 
-    private async void RunDryRun(object sender, RoutedEventArgs e)
+    private void CleanupLoaded(object sender,RoutedEventArgs e) => CleanSelected.Visibility=VisibleIf(recycleBin!=null);
+
+    private async void CleanSelectedClick(object sender,RoutedEventArgs e)
     {
-        if (active!=null || OwnedWindows.Count!=0 || current!=Page.Simulation ||
-            chosenRoot==null || result?.Preview==null || review.CurrentReview.Entries.Length==0) return;
+        if (!Available || current!=Page.Preview || recycleBin==null || AnalysisBlocksChanges() || ArchiveBlocksCleanup()) return;
+        var plan=await Simulate(Page.Preview);
+        if (plan==null || plan!=review.LastSimulation || current!=Page.Preview || !Available) return;
+        if (plan.Options[2].Count==0)
+        {
+            ShowPage(Page.Simulation);
+            Simulation.ShowSkipped();
+            return;
+        }
+        // A broader plan always requires the dedicated deep action in the dialog.
+        int index=plan.Options[2].Count>plan.Options[1].Count ? 2 : 1;
+        await ConfirmPlan(plan,index,Page.Preview);
+    }
+
+    private async void RunDryRun(object sender, RoutedEventArgs e) => await Simulate(Page.Simulation);
+
+    private async Task<CleanupPlan?> Simulate(Page source)
+    {
+        if (!Available || current!=source || chosenRoot==null || result?.Preview==null ||
+            review.CurrentReview.Entries.Length==0) return null;
         var request=review.PrepareDryRun(chosenRoot);
         using var stop=new CancellationTokenSource();
         using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(30));
@@ -20,13 +40,13 @@ public partial class MainWindow
         BusyProgress.IsIndeterminate=false;
         BusyProgress.Maximum=2d*review.CurrentReview.Entries.Length;
         BusyProgress.Value=0;
-        BusyTitle.Text="正在演練清理流程";
+        BusyTitle.Text=source==Page.Preview ? "正在核對並演練，尚未移動檔案" : "正在演練清理流程";
         CancelScan.Content="取消演練";
         CancelScan.IsEnabled=true;
         elapsed.Restart();
         UpdateTime();
         timer.Start();
-        ShowPage(Page.Simulation);
+        ShowPage(source);
         string? notice=null;
         try
         {
@@ -41,6 +61,7 @@ public partial class MainWindow
             linked.Token.ThrowIfCancellationRequested();
             if (closing || active!=stop || chosenRoot==null || !review.TryPublish(report,chosenRoot,linked.Token))
                 notice="清單已變動，請重新演練。";
+            else return report.Plan;
         }
         catch (OperationCanceledException)
         {
@@ -60,9 +81,12 @@ public partial class MainWindow
             if (closing) Close();
             else
             {
-                ShowPage(Page.Simulation);
-                if (notice!=null) Simulation.ShowNotice(notice);
+                if (source==Page.Preview)
+                    message=(notice==null ? "" : notice+" ")+(result==null ? "" : ScanNotes(result));
+                ShowPage(source);
+                if (notice!=null && source==Page.Simulation) Simulation.ShowNotice(notice);
             }
         }
+        return null;
     }
 }

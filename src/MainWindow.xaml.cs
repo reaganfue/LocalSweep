@@ -46,6 +46,19 @@ public partial class MainWindow : Window
         AppsView.PreviewRequested+=PreviewResidue;
         AppsView.Advanced.Click+=AdvancedClick;
         FilesView.ReviewSelected.Click+=ReviewUsage;
+        FilesView.ReviewCopies.Click+=ReviewUsage;
+        FilesView.CanStart=()=>active==null && OwnedWindows.Count==0 && !AppsView.UninstallPending;
+        var guarded=new[]{NavMaintenance,NavArchive,NavExtended,ProjectTool,InstallerTool,AppsView.Advanced,AppsView.Confirm}
+            .Select(button=>(button,button.ToolTip)).ToArray();
+        FilesView.ActivityChanged+=phase=>
+        {
+            FilesNavLabel.Text="空間分析"+phase;
+            foreach(var (button,hint) in guarded)
+            {
+                button.IsEnabled=!FilesView.IsReading;
+                button.ToolTip=FilesView.IsReading ? "請等候空間分析完成，或回到空間分析取消作業。" : hint;
+            }
+        };
         Simulation.RunSimulation.Click += RunDryRun;
         Simulation.CanExecuteCleanup=bin!=null;
         Simulation.PrepareCleanup.Click += ConfirmCleanup;
@@ -188,7 +201,7 @@ public partial class MainWindow : Window
             sender == NavReview || sender == GoReview ? Page.Review : Page.Preview;
         if (next==current && next is Page.Files or Page.Apps) return;
         ShowPage(next);
-        if (next==Page.Files) FilesView.Activate(Target.Text);
+        if (next==Page.Files) FilesView.Activate(Target.Text,review.CopyExclusions());
         if (next==Page.Apps) AppsView.Activate();
     }
 
@@ -197,7 +210,6 @@ public partial class MainWindow : Window
     private void ShowPage(Page page)
     {
         if (current==Page.Apps && page!=Page.Apps) AppsView.Stop();
-        if (current==Page.Files && page!=Page.Files) FilesView.Stop();
         current = page;
         bool busy = active != null;
         foreach (var nav in Navigation.Children.OfType<Button>()) nav.Tag=null;
@@ -217,7 +229,7 @@ public partial class MainWindow : Window
         {
             Page.Home => "快速掃描只查一般候選。完整掃描含深層與空間分析。",
             Page.Apps => "查看已安裝的桌面程式，透過 Windows 解除安裝，或檢查疑似殘留的快取。",
-            Page.Files => "探索目錄與重複檔案。需要移動時請另行核對所選項目。",
+            Page.Files => "切換頁面仍會繼續掃描。只讀取檔案，移至回收筒前需另行核對與確認。",
             Page.Analysis => "依占用空間排序。雙擊資料夾可掃描下一層。",
             Page.Review => "核對全部勾選項目的檔案屬性。容量依掃描時的大小試算，不會刪除檔案。",
             Page.Simulation => "先執行唯讀演練，再檢查清單。確認後才會將檔案移至資源回收筒。",
@@ -413,7 +425,7 @@ public partial class MainWindow : Window
             exitApproved=true;
         }
         if (current==Page.Apps) AppsView.Stop();
-        if (current==Page.Files) FilesView.Stop();
+        FilesView.Stop();
         if (active == null) return;
         if (executing)
         {

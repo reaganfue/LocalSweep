@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -22,26 +23,39 @@ internal sealed partial record IndexedFile
 public partial class FilesPage : UserControl
 {
     // WPF tracks selection by item identity. Changing the keeper must never change the row's hash.
-    private sealed class GroupLine(DuplicateGroup group,int number)
+    private sealed class GroupLine(DuplicateGroup group,int number):INotifyPropertyChanged
     {
         internal DuplicateGroup Group {get;}=group;
-        internal IndexedFile? Keep {get;set;}
-        public string Label => $"第 {number:N0} 組　{Group.Files.Length:N0} 份";
+        internal IndexedFile? Keep
+        {
+            get;
+            set { field=value; PropertyChanged?.Invoke(this,new(nameof(Label))); }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
+        public string Label => $"第 {number:N0} 組　{Group.Files.Length:N0} 份"+(Keep==null ? "" : "　已指定");
         public string Summary => $"每份 {Units.Format(Group.Size)}\n重複 {Units.Format(Group.RedundantBytes)}";
         public string Detail => $"每組保留一份計算，重複 {Group.RedundantBytes:N0} 位元組。";
     }
 
-    private const string Ready="輸入本機路徑後按「掃描檔案」。掃描只讀取檔案屬性。";
+    private const string Ready="輸入本機路徑後掃描。大型檔案與空間分布圖只讀取屬性，重複檔案會比對內容。";
     private const string InvalidMinimum="請輸入 0 以上的整數，最大為 8,796,093,022,207 MiB。";
     private FileInventory? inventory;
     private CancellationTokenSource? active;
     private CancellationTokenSource? filtering;
-    private bool resumeFilter;
+    private int generation;
+    private bool comparing;
+    private Exclusions excluded=new();
+    internal Func<bool>? CanStart {get;set;}
+    internal event Action<string>? ActivityChanged;
+    internal const int BatchLimit=128;
+    private TargetSpec[] pairs=[];
+    private string comparisonSummary="";
+    internal TargetSpec[] ReviewedCopies=>active==null && DupePane.IsVisible ? pairs.ToArray() : [];
     private bool initialized;
     private readonly Stack<string> parents=new();
-    private readonly Dictionary<IndexedFile,GroupLine> membership=[];
+    private Dictionary<string,(IndexedFile File,GroupLine Line)> membership=new(StringComparer.Ordinal);
     // A new threshold invalidates approvals, never the known duplicates of this inventory.
-    private readonly HashSet<string> duplicatePaths=new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> duplicatePaths=new(StringComparer.OrdinalIgnoreCase);
     internal string[] DuplicatePaths=>duplicatePaths.ToArray();
 
     public FilesPage()
@@ -49,7 +63,11 @@ public partial class FilesPage : UserControl
         InitializeComponent();
         LargeMin.TextChanged+=(_,_)=>RefreshLarge();
         PathQuery.TextChanged+=(_,_)=>RefreshLarge();
-        DupeMin.TextChanged+=(_,_)=>ResetComparison();
+        DupeMin.TextChanged+=(_,_)=>
+        {
+            if(active!=null) { generation++;CancelOperation(); }
+            ResetComparison();
+        };
         LargeList.SelectionChanged+=(_,_)=>RefreshActions();
         CopyList.SelectionChanged+=(_,_)=>RefreshActions();
         PreferFolder.TextChanged+=(_,_)=>RefreshActions();
@@ -59,21 +77,23 @@ public partial class FilesPage : UserControl
         RefreshActions();
     }
 
-    internal void Activate(string path)
+    internal void Activate(string path,Exclusions? exclusions=null)
     {
-        if (resumeFilter) RefreshLarge();
-        if (initialized) return;
-        initialized=true;
-        FileRoot.Text=path;
+        if(exclusions!=null && !excluded.Entries.SequenceEqual(exclusions.Entries))
+        {
+            excluded=exclusions;
+            RefreshLarge();
+            RefreshBatch();
+        }
+        if (!initialized) { initialized=true;FileRoot.Text=path; }
+        if(!IsReading) ActivityChanged?.Invoke("");
+        RefreshActions();
     }
 
     internal void Stop()
     {
-        if (filtering!=null)
-        {
-            filtering.Cancel();
-            resumeFilter=true;
-        }
+        generation++;
+        filtering?.Cancel();
         CancelOperation();
     }
 
@@ -82,8 +102,9 @@ public partial class FilesPage : UserControl
         if (active is not { IsCancellationRequested:false }) return;
         active.Cancel();
         CancelFiles.IsEnabled=false;
-        var status=inventory==null ? FileStatus : DupeStatus;
+        var status=comparing ? DupeStatus : FileStatus;
         status.Text="正在取消，等待目前的讀取結束…";
+        ActivityChanged?.Invoke("·停止");
     }
 
     private void CancelClick(object sender,RoutedEventArgs e) => CancelOperation();
@@ -137,9 +158,8 @@ public partial class FilesPage : UserControl
     {
         get
         {
-            if(ReviewedFile is not {} file || ProtectedPaths.NoRead(file.Path) ||
-                ProtectedPaths.InventoryOnly(file.Path)) return null;
-            if(membership.TryGetValue(file,out var line)) return line.Group.Review(file,line.Keep);
+            if(ReviewedFile is not {} file || !ScopeProof.CanReview(file,excluded)) return null;
+            if(membership.TryGetValue(file.Path,out var match)) return match.Line.Group.Review(file,match.Line.Keep);
             return LargePane.IsVisible && !duplicatePaths.Contains(file.Path) ? MainWindow.AnalyzeTarget(file) : null;
         }
     }
@@ -148,11 +168,10 @@ public partial class FilesPage : UserControl
     internal bool TryReviewedPath(string path,out TargetSpec? selected)
     {
         selected=null;
-        if(ProtectedPaths.NoRead(path) || ProtectedPaths.InventoryOnly(path)) return true;
-        foreach(var (file,line) in membership)
+        if(active!=null || excluded.Matches(path) || ProtectedPaths.NoRead(path) || ProtectedPaths.InventoryOnly(path)) return true;
+        if(membership.TryGetValue(path,out var match))
         {
-            if(!Scanner.Within(file.Path,path)) continue;
-            if(file.Path==path && active==null) selected=line.Group.Review(file,line.Keep);
+            if(ScopeProof.CanReview(match.File,excluded)) selected=match.Line.Group.Review(match.File,match.Line.Keep);
             return true;
         }
         return duplicatePaths.Any(known=>Scanner.Within(known,path));
@@ -191,17 +210,19 @@ public partial class FilesPage : UserControl
 
     private void KeepClick(object sender,RoutedEventArgs e)
     {
-        if(CopyList.SelectedItem is not IndexedFile file || !membership.TryGetValue(file,out var line)) return;
-        line.Keep=file;
+        if(active!=null || CopyList.SelectedItem is not IndexedFile file || !membership.TryGetValue(file.Path,out var match)) return;
+        match.Line.Keep=file;
+        RefreshBatch();
         RefreshActions();
     }
 
     private void PreferClick(object sender,RoutedEventArgs e)
     {
+        if(active!=null) return;
         var paths=new Exclusions();
         if(paths.Add(PreferFolder.Text) is {} error)
         {
-            DupeStatus.Text=error;
+            DupeStatus.Text=comparisonSummary+"　"+error;
             return;
         }
         int changed=0;
@@ -212,13 +233,38 @@ public partial class FilesPage : UserControl
             line.Keep=matches[0];
             changed++;
         }
-        DupeStatus.Text=$"已指定 {changed:N0} 組保留檔。零份或多份符合的群組維持原設定，請逐組核對。";
+        DupeStatus.Text=comparisonSummary+$"　偏好符合 {changed:N0} 組，其餘保留設定不變。";
+        RefreshBatch();
         RefreshActions();
+    }
+
+    private void RefreshBatch()
+    {
+        var targets=new List<TargetSpec>();
+        int pending=0,skipped=0;
+        long bytes=0;
+        foreach(var line in GroupList.Items.Cast<GroupLine>())
+        {
+            if(line.Keep==null) {pending++;continue;}
+            foreach(var file in line.Group.Files)
+            {
+                if(file==line.Keep) continue;
+                if(targets.Count==BatchLimit || !ScopeProof.CanReview(file,excluded) ||
+                    line.Group.Review(file,line.Keep) is not {} pair) {skipped++;continue;}
+                targets.Add(pair);
+                bytes+=file.Size;
+            }
+        }
+        pairs=targets.ToArray();
+        BatchStatus.Visibility=Visible(GroupList.Items.Count>0);
+        BatchStatus.Text=$"待指定保留檔 {pending:N0} 組　可核對 {pairs.Length:N0} 份 · {Units.Format(bytes)}　"+
+            $"略過 {skipped:N0} 份（排除、受保護或超過 {BatchLimit} 份）";
     }
 
     private void RefreshActions()
     {
         bool busy=active!=null;
+        bool duplicates=DupePane.Visibility==Visibility.Visible;
         var line=GroupList.SelectedItem as GroupLine;
         Keeper.Text=line==null ? "" : line.Keep is {} keep ? "本組保留　"+keep.Path : "本組尚未指定保留檔";
         KeepCopy.IsEnabled=!busy && line!=null && CopyList.SelectedItem is IndexedFile file && file!=line.Keep;
@@ -226,15 +272,25 @@ public partial class FilesPage : UserControl
         PreferFolder.IsEnabled=Protection.IsEnabled=ProtectionPanel.IsEnabled=!busy;
         Unprotect.IsEnabled=NoReadRoots.SelectedItem!=null;
         ReviewSelected.IsEnabled=ReviewedTarget!=null;
+        ReviewCopies.Visibility=Visible(duplicates);
+        ReviewCopies.IsEnabled=!busy && pairs.Length>0;
+        ReviewCopies.Content=pairs.Length==0 ? "批次核對副本…" : $"核對 {pairs.Length:N0} 份副本…";
+        ReviewCopies.ToolTip=pairs.Length==0 ? "比對後指定保留檔，或套用偏好保留資料夾。只核對未排除且符合範圍的副本。" :
+            $"依每組重複容量由大至小，最多列出 {BatchLimit} 份。請在下一步勾選與演練，確認前不會移動檔案。";
         ReviewSelected.ToolTip=ReviewSelected.IsEnabled ? "另行演練及確認，只處理所選的一份檔案。" :
             ReviewedFile is {} chosen && ProtectedPaths.InventoryOnly(chosen.Path) ? "虛擬磁碟與模型僅供盤點。" :
+            ReviewedFile is {} held && !ScopeProof.CanReview(held,excluded) ? "檔案已排除、唯讀、受保護，或不在可核對的個人資料夾內。" :
             DupePane.IsVisible || ReviewedFile is {} other && duplicatePaths.Contains(other.Path)
                 ? "請在重複檔案清單指定保留檔，再選取同組另一份。" : "請從大型或重複檔案清單選取檔案。";
         FileRoot.IsEnabled=ChooseRoot.IsEnabled=LargeTab.IsEnabled=DupeTab.IsEnabled=MapTab.IsEnabled=!busy;
         LargeMin.IsEnabled=PathQuery.IsEnabled=DupeMin.IsEnabled=!busy;
         ScanFiles.Visibility=Visible(!busy);
-        ScanFiles.IsEnabled=!busy && !string.IsNullOrWhiteSpace(FileRoot.Text);
-        ScanFiles.Content=inventory==null ? "掃描檔案" : "重新掃描";
+        ScanFiles.IsEnabled=!busy && !string.IsNullOrWhiteSpace(FileRoot.Text) && (!duplicates || Minimum(DupeMin)!=null);
+        ScanFiles.Content=duplicates ? "掃描並比對" : inventory==null ? "掃描檔案" : "重新掃描";
+        ScanFiles.ToolTip=string.IsNullOrWhiteSpace(FileRoot.Text) ? "請輸入本機路徑。" :
+            duplicates && Minimum(DupeMin)==null ? InvalidMinimum : duplicates ?
+            "重新掃描並逐位元組比對符合門檻的同大小檔案。會取代先前結果與保留設定。" :
+            "只讀取檔案屬性。會取代先前結果與保留設定。";
         CancelFiles.Visibility=Progress.Visibility=Visible(busy);
         CancelFiles.IsEnabled=busy && active?.IsCancellationRequested!=true;
         FindCopies.IsEnabled=!busy && inventory?.Files.Length>=2 && Minimum(DupeMin)!=null;
@@ -244,7 +300,7 @@ public partial class FilesPage : UserControl
     private void ResetScan()
     {
         inventory=null;
-        duplicatePaths.Clear();
+        duplicatePaths=new(StringComparer.OrdinalIgnoreCase);
         FileStatus.Foreground=(Brush)FindResource("Muted");
         FileStatus.Text=Ready;
         RefreshLarge();
@@ -255,18 +311,29 @@ public partial class FilesPage : UserControl
 
     private void ResetComparison()
     {
-        membership.Clear();
+        membership=new(StringComparer.Ordinal);
         GroupList.ItemsSource=CopyList.ItemsSource=null;
+        comparisonSummary="";
+        RefreshBatch();
         DupeStatus.Text=Minimum(DupeMin)==null ? InvalidMinimum :
-            inventory==null ? "請先掃描本機資料夾。" :
-            inventory.Files.Length<2 ? "本次掃描不足兩個檔案，無法比對。" :
-            "設定大小後按「讀取並比對」，查看每組的所有路徑。";
+            inventory==null ? "輸入本機路徑，設定大小後按「掃描並比對」。" :
+            inventory.Files.Length<2 ? "本次掃描不足兩個檔案，請擴大範圍重新掃描。" :
+            "按「比對已掃描檔案」沿用清單，或按「掃描並比對」重新讀取資料夾。";
         RefreshActions();
     }
 
     private async void Start(bool compare)
     {
         if (active!=null || (compare ? !FindCopies.IsEnabled : !ScanFiles.IsEnabled)) return;
+        if(CanStart?.Invoke()==false)
+        {
+            FileStatus.Text="請等目前的操作完成後再掃描。";
+            return;
+        }
+        var root=FileRoot.Text;
+        bool find=compare || DupePane.Visibility==Visibility.Visible;
+        var minimum=Minimum(DupeMin);
+        int version=++generation;
         if (compare) ResetComparison();
         else ResetScan();
         var status=compare ? DupeStatus : FileStatus;
@@ -275,37 +342,23 @@ public partial class FilesPage : UserControl
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(request.Token,timeout.Token);
         var token=linked.Token;
         active=request;
+        comparing=compare;
+        ActivityChanged?.Invoke(compare ? "·比對" : "·掃描");
         RefreshActions();
         status.Text=compare ? "正在比對檔案內容…" : "正在掃描本機檔案屬性…";
-        var progress=new Progress<string>(text=>
+        IProgress<string> Report(TextBlock field)=>new Progress<string>(text=>
         {
-            if (active==request && !token.IsCancellationRequested) status.Text=text;
+            if (active==request && generation==version && status==field && !token.IsCancellationRequested) field.Text=text;
         });
+        string outcome="·完成";
         try
         {
             // Give the dispatcher a chance to process navigation and cancellation before opening files.
             await Task.Yield();
             token.ThrowIfCancellationRequested();
-            if (compare)
+            if (!compare)
             {
-                var result=await DuplicateFinder.FindAsync(inventory!,Minimum(DupeMin)!.Value,progress,token);
-                token.ThrowIfCancellationRequested();
-                var lines=result.Groups.Select((group,i)=>new GroupLine(group,i+1)).ToArray();
-                foreach(var line in lines)
-                    foreach(var file in line.Group.Files)
-                    {
-                        membership.Add(file,line);
-                        duplicatePaths.Add(file.Path);
-                    }
-                GroupList.ItemsSource=lines;
-                if (result.Groups.Length>0) GroupList.SelectedIndex=0;
-                status.Text=result.Groups.Length==0 ? "未找到內容相同的檔案。" :
-                    $"{result.Groups.Length:N0} 組　重複 {Units.Format(result.RedundantBytes)}（每組扣除一份）";
-                if (result.Skipped>0) status.Text+=$"　比對略過 {result.Skipped:N0} 項，請重新掃描。";
-            }
-            else
-            {
-                var result=await FileInventory.ScanAsync(FileRoot.Text,progress,token);
+                var result=await FileInventory.ScanAsync(root,Report(FileStatus),token);
                 token.ThrowIfCancellationRequested();
                 inventory=result;
                 bool partial=result.Errors>0 || result.Skipped>0;
@@ -320,20 +373,61 @@ public partial class FilesPage : UserControl
                 ResetComparison();
                 ShowFolder(result.Root);
             }
+            if(find && inventory is {Files.Length:>=2} snapshot && minimum!=null)
+            {
+                comparing=true;
+                status=DupeStatus;
+                status.Text="正在比對檔案內容…";
+                ActivityChanged?.Invoke("·比對");
+                var result=await DuplicateFinder.FindAsync(snapshot,minimum.Value,Report(DupeStatus),token);
+                token.ThrowIfCancellationRequested();
+                var previous=duplicatePaths;
+                var (lines,known,members)=await Task.Run(()=>
+                {
+                    var rows=result.Groups.Select((group,i)=>new GroupLine(group,i+1)).ToArray();
+                    var paths=new HashSet<string>(previous,StringComparer.OrdinalIgnoreCase);
+                    var index=new Dictionary<string,(IndexedFile File,GroupLine Line)>(StringComparer.Ordinal);
+                    foreach(var row in rows)
+                        foreach(var file in row.Group.Files)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            index.Add(file.Path,(file,row));
+                            paths.Add(file.Path);
+                        }
+                    return (rows,paths,index);
+                },token);
+                token.ThrowIfCancellationRequested();
+                duplicatePaths=known;
+                membership=members;
+                GroupList.ItemsSource=lines;
+                if (lines.Length>0) GroupList.SelectedIndex=0;
+                comparisonSummary=lines.Length==0 ? "未找到內容相同的檔案。可調低門檻或換個資料夾。" :
+                    $"{lines.Length:N0} 組　重複 {Units.Format(result.RedundantBytes)}（每組扣除一份，依重複容量排序）";
+                if(result.InventoryOnly>0) comparisonSummary+=$"　僅盤點 {result.InventoryOnly:N0} 項";
+                if(result.Skipped>0) comparisonSummary+=$"　比對略過 {result.Skipped:N0} 項，請重新掃描。";
+                status.Text=comparisonSummary;
+                RefreshBatch();
+                RefreshLarge();
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            status.Text=request.IsCancellationRequested ? "已取消，可重新開始。" : "讀取超過 30 分鐘，請縮小範圍再試。";
+            outcome=request.IsCancellationRequested ? "·取消" : "·逾時";
+            if(version==generation)
+                status.Text=request.IsCancellationRequested ? "已取消，可重新開始。" : "讀取超過 30 分鐘，請縮小範圍再試。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
                                      NotSupportedException or OverflowException or System.Security.SecurityException)
         {
-            status.Text=compare ? "比對失敗，請檢查存取權限並重新掃描。" :
+            outcome="·失敗";
+            if(version==generation) status.Text=comparing ? "比對失敗，請檢查存取權限並重新掃描。" :
                 "無法掃描，請確認本機路徑與讀取權限，避開禁讀、同步、離線、連結或網路磁碟。";
         }
         finally
         {
             active=null;
+            comparing=false;
+            ActivityChanged?.Invoke(IsVisible || version!=generation ? "" : outcome);
             RefreshActions();
         }
     }
@@ -342,7 +436,6 @@ public partial class FilesPage : UserControl
     {
         filtering?.Cancel();
         filtering=null;
-        resumeFilter=false;
         LargeList.ItemsSource=null;
         if (Minimum(LargeMin) is not long minimum) LargeStatus.Text=InvalidMinimum;
         else if (inventory is not { } snapshot) LargeStatus.Text="掃描後可依大小與完整路徑篩選。設為 0 MiB 可查看所有檔案。";
@@ -352,17 +445,36 @@ public partial class FilesPage : UserControl
             filtering=request;
             var token=request.Token;
             var query=PathQuery.Text;
+            var known=duplicatePaths;
+            var exclusions=excluded;
             LargeStatus.Text="正在篩選檔案…";
             try
             {
                 // Let queued edits invalidate this request before starting background work.
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 if (token.IsCancellationRequested) return;
-                var files=await Task.Run(()=>snapshot.Large(minimum,query,token),token);
+                var (files,total,ready,repeated)=await Task.Run(()=>
+                {
+                    var matches=snapshot.Large(minimum,query,token);
+                    long bytes=0;
+                    int eligible=0,duplicates=0;
+                    foreach(var file in matches)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        bytes+=file.Size;
+                        if(known.Contains(file.Path)) duplicates++;
+                        else if(ScopeProof.CanReview(file,exclusions)) eligible++;
+                    }
+                    return (matches,bytes,eligible,duplicates);
+                },token);
                 if (token.IsCancellationRequested || inventory!=snapshot || filtering!=request) return;
                 LargeList.ItemsSource=files;
                 LargeStatus.Text=files.Length==0 ? "沒有符合條件的檔案，請調低大小門檻或清除搜尋。" :
-                    $"符合 {files.Length:N0} 個檔案　·　依檔案大小遞減";
+                    $"符合 {files.Length:N0} 個 · {Units.Format(total)}　最大 {files[0].Amount}"+
+                    (repeated==0 ? $"　可核對 {ready:N0} 個" :
+                        (ready>0 ? $"　一般檔案可核對 {ready:N0} 個" : "")+
+                        $"　已知重複檔 {repeated:N0} 個（依保留設定核對副本）")+
+                    $"　略過 {files.Length-ready-repeated:N0} 個（已排除或受保護）";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             finally

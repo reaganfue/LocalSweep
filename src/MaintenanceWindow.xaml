@@ -33,23 +33,38 @@
         </Border>
         <Border DockPanel.Dock="Bottom" Style="{StaticResource Panel}">
             <DockPanel>
-                <Button DockPanel.Dock="Right" x:Name="Execute" Content="核對並確認" Style="{StaticResource Main}"
-                        IsEnabled="False" Click="RunClick" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <Button DockPanel.Dock="Right" x:Name="Execute" Style="{StaticResource Main}"
+                        IsEnabled="False" Click="RunClick" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Name="Shield" FontFamily="{StaticResource Symbols}" Text="&#xEA18;" Margin="0,0,7,0"
+                                   Foreground="White" Visibility="Collapsed"/>
+                        <TextBlock Name="ActionLabel" Foreground="White" Text="開始診斷"/>
+                    </StackPanel>
+                </Button>
                 <Button DockPanel.Dock="Right" x:Name="Cancel" Content="停止等待" Style="{StaticResource Outline}"
                         Visibility="Collapsed" Click="CancelClick" VerticalAlignment="Center" Margin="12,0,0,0"/>
                 <TextBlock x:Name="State" Text="請先選取一項工作" TextWrapping="Wrap"/>
             </DockPanel>
         </Border>
         <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="2*" MaxWidth="310"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
             <Border Style="{StaticResource Panel}" Padding="4">
                 <ListBox x:Name="Tasks" SelectionChanged="SelectionChanged" AutomationProperties.Name="選擇一項維護操作"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.PanningMode="VerticalOnly">
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.PanningMode="VerticalOnly">
+                    <ListBox.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Name}" Margin="11,10,0,4" FontWeight="Bold" Foreground="#2457B8"/>
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ListBox.GroupStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Margin="11,8">
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                                <TextBlock Text="{Binding Requirements}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            <StackPanel Margin="11,7" ToolTip="{Binding Impact}">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -58,12 +73,14 @@
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions><RowDefinition Height="1.3*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Border Style="{StaticResource Panel}">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+                    <ScrollViewer Name="Details" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
                         <StackPanel>
                             <TextBlock x:Name="Heading" Style="{StaticResource Headline}" Text="工作預覽"/>
                             <TextBlock x:Name="Impact" Style="{StaticResource Value}" LineHeight="23"/>
-                            <TextBlock x:Name="Operation" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,9,0,0"/>
                             <TextBlock x:Name="Restriction" Style="{StaticResource Value}" Foreground="#944416"/>
+                            <Expander Header="查看執行內容" Margin="0,8,0,0">
+                                <TextBlock x:Name="Operation" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                            </Expander>
                             <Button Name="Storage" Content="開啟 Windows 儲存空間…" Margin="0,10,0,0" HorizontalAlignment="Left"
                                     Click="StorageClick" Visibility="Collapsed" Style="{StaticResource Outline}"/>
                         </StackPanel>
@@ -71,7 +88,7 @@
                 </Border>
                 <Border Grid.Row="1" Style="{StaticResource Panel}">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Text="本次結果" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <TextBlock DockPanel.Dock="Top" Text="本次工作紀錄" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <TextBox x:Name="History" IsReadOnly="True" Background="Transparent" BorderThickness="0"
                             TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="本次維護結果"
                             Text="尚未執行。是否保留結果可在「設定與紀錄」選擇。"/>
