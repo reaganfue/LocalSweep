@@ -31,7 +31,9 @@ internal static class RemovalWindows
             return item with {Restriction="系統元件或受保護的程式"};
         if (!SafeText(row.Name+row.Publisher+row.Version+row.Key) || string.IsNullOrWhiteSpace(row.Publisher))
             return item with {Restriction="名稱、版本或發行者無法核實"};
-        if (item.Command.Length==0) return item with {Restriction="缺少解除安裝登錄"};
+        if (string.IsNullOrWhiteSpace(item.Command))
+            return item with {Restriction=string.IsNullOrWhiteSpace(item.QuietCommand) ?
+                "缺少解除安裝登錄，請使用 Windows 設定。" : "只有安靜解除安裝命令，請使用 Windows 設定。"};
         if (row.Key.StartsWith("Steam App ",StringComparison.OrdinalIgnoreCase))
         {
             item=item with {Type="Steam"};
@@ -51,8 +53,8 @@ internal static class RemovalWindows
                 return item with {Restriction="無法核實本機 MSI 登錄"};
             return item;
         }
-        return RemovalExecutable.Verify(item) is { } executable ? item with {Uninstaller=executable} :
-            item with {Restriction="無法核實解除程式的路徑、參數、簽章或權限"};
+        return RemovalExecutable.Verify(item,out var restriction) is { } executable ? item with {Uninstaller=executable} :
+            item with {Restriction=restriction};
     }
 
     private static RemovalCatalog ReadCore(bool packages,bool verify,CancellationToken token)
@@ -82,12 +84,12 @@ internal static class RemovalWindows
                     errors++;
                     continue;
                 }
-                string command=Text("UninstallString");
+                string command=Text("UninstallString"),quiet=Text("QuietUninstallString");
                 string id=$"{row.Hive}\\{row.View}\\{row.Key}";
                 if (!verify)
                 {
                     entries.Add(new RemovalItem(row.Name,id,row.Source,row.Version,row.Publisher,"",null,"EXE")
-                        {Registration=row,Hidden=true,Command=command});
+                        {Registration=row,Hidden=true,Command=command,QuietCommand=quiet});
                     continue;
                 }
                 string location=Text("InstallLocation");
@@ -97,9 +99,9 @@ internal static class RemovalWindows
                     Regex.IsMatch(row.Key,@"^KB\d+$",RegexOptions.IgnoreCase);
                 string reason=Value("NoRemove") is not (null or 0) ? "系統元件或受保護的程式" : "";
                 var item=new RemovalItem(row.Name,id,row.Source,row.Version,row.Publisher,path,
-                    row.Bytes is >0 and <=10L*1024*1024*1024 ? row.Bytes : null,row.WindowsInstaller ? "MSI" : "EXE",reason)
+                    row.Bytes is >0 and <=InstallationSizes.EstimateLimit ? row.Bytes : null,row.WindowsInstaller ? "MSI" : "EXE",reason)
                 {
-                    Registration=row,Hidden=hidden,Command=command,Icon=Text("DisplayIcon"),
+                    Registration=row,Hidden=hidden,Command=command,QuietCommand=quiet,Icon=Text("DisplayIcon"),
                     UnclearLocation=location.Length!=0 && path.Length==0,
                     OwnerParent=path.Length==0 ? RemovalFolder.UncertainParent(location) : ""
                 };

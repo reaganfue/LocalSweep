@@ -24,11 +24,11 @@ internal static class MaintenanceElevation
     internal sealed record Request(string Id,string? Volume,int Parent,Guid Ticket);
 
     [DllImport("kernel32.dll")]
-    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint id);
+    internal static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint id);
     [DllImport("kernel32.dll")]
-    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint id);
+    internal static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint id);
     [DllImport("kernel32.dll")]
-    private static extern bool PeekNamedPipe(SafePipeHandle pipe,IntPtr buffer,uint size,IntPtr read,
+    internal static extern bool PeekNamedPipe(SafePipeHandle pipe,IntPtr buffer,uint size,IntPtr read,
         out uint available,IntPtr remaining);
 
     private static bool Disk(string id) => id is "optimize" or ['r','e','t','r','i','m','-',>= 'A' and <= 'Z'];
@@ -65,19 +65,21 @@ internal static class MaintenanceElevation
         };
     }
 
-    internal static NamedPipeServerStream Open(Guid ticket)
+    internal static NamedPipeServerStream Open(Guid ticket,bool systemCleanup=false)
     {
         using var user=WindowsIdentity.GetCurrent();
         var acl=new PipeSecurity();
         acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),PipeAccessRights.FullControl,AccessControlType.Deny));
         acl.AddAccessRule(new(user.User!,PipeAccessRights.FullControl,AccessControlType.Allow));
-        acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null),
-            PipeAccessRights.ReadWrite|PipeAccessRights.CreateNewInstance|PipeAccessRights.Synchronize,AccessControlType.Allow));
-        return NamedPipeServerStreamAcl.Create(Prefix+ticket.ToString("N"),PipeDirection.InOut,1,
+        if(!systemCleanup)
+            acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null),
+                PipeAccessRights.ReadWrite|PipeAccessRights.CreateNewInstance|PipeAccessRights.Synchronize,AccessControlType.Allow));
+        return NamedPipeServerStreamAcl.Create((systemCleanup ? SystemCleanupElevation.Prefix : Prefix)+ticket.ToString("N"),PipeDirection.InOut,1,
             PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.FirstPipeInstance,4096,4096,acl);
     }
 
-    internal static NamedPipeClientStream Client(Guid ticket) => new(".",Prefix+ticket.ToString("N"),
+    internal static NamedPipeClientStream Client(Guid ticket,bool systemCleanup=false) =>
+        new(".",(systemCleanup ? SystemCleanupElevation.Prefix : Prefix)+ticket.ToString("N"),
         PipeDirection.InOut,PipeOptions.Asynchronous,TokenImpersonationLevel.Anonymous);
 
     internal static async Task<MaintenanceResult> RequestAsync(MaintenanceItem item,CancellationToken token)

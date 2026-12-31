@@ -40,6 +40,11 @@ public partial class FilesPage : UserControl
     private const string Ready="輸入本機路徑後掃描。大型檔案與空間分布圖只讀取屬性，重複檔案會比對內容。";
     private const string InvalidMinimum="請輸入 0 以上的整數，最大為 8,796,093,022,207 MiB。";
     private FileInventory? inventory;
+    internal Func<DirectoryInfo,IEnumerable<FileSystemInfo>>? ReadDirectory { get; set; }
+    internal RuleRoots? OverviewRoots { get; set; }
+    internal Func<OverviewSource,Exclusions,CancellationToken,Task<IndexedFile[]>> LoadDetails { get; set; }=
+        (source,excluded,token)=>Task.Run(()=>source.Details(excluded,token),token);
+    private CancellationTokenSource? detailRequest;
     private CancellationTokenSource? active;
     private CancellationTokenSource? filtering;
     private int generation;
@@ -65,6 +70,10 @@ public partial class FilesPage : UserControl
     public FilesPage()
     {
         InitializeComponent();
+        DirectorySearch.TextChanged+=(_,_)=>RefreshDirectory();
+        DirectorySort.SelectionChanged+=(_,_)=>RefreshDirectory();
+        OnlyFolders.Checked+=(_,_)=>RefreshDirectory();
+        OnlyFolders.Unchecked+=(_,_)=>RefreshDirectory();
         LargeMin.TextChanged+=(_,_)=>RefreshLarge();
         PathQuery.TextChanged+=(_,_)=>RefreshLarge();
         DupeMin.TextChanged+=(_,_)=>
@@ -90,6 +99,7 @@ public partial class FilesPage : UserControl
     {
         if(exclusions!=null && !excluded.Entries.SequenceEqual(exclusions.Entries))
         {
+            ResetDetails();
             excluded=exclusions;
             CopyList.UnselectAll();
             RefreshLarge();
@@ -103,6 +113,8 @@ public partial class FilesPage : UserControl
     internal void Stop()
     {
         generation++;
+        layerRequest?.Cancel();
+        ResetDetails();
         filtering?.Cancel();
         CancelOperation();
     }
@@ -112,6 +124,12 @@ public partial class FilesPage : UserControl
         if (active is not { IsCancellationRequested:false }) return;
         active.Cancel();
         CancelFiles.IsEnabled=false;
+        if(preview!=null)
+        {
+            DirectoryBar.IsEnabled=false;
+            LiveList.ItemsSource=null;
+            LiveStatus.Text="";
+        }
         var status=handlingFiles ? ActionStatus : comparing ? DupeStatus : FileStatus;
         status.Text="正在取消，等待目前的讀取結束…";
         ActivityChanged?.Invoke("·停止");
@@ -148,11 +166,77 @@ public partial class FilesPage : UserControl
     {
         if(active!=null) return;
         actionMessage=null;
-        foreach (var tab in new[]{LargeTab,DupeTab,MapTab}) tab.Tag=tab==sender ? "active" : null;
+        ResetDetails();
+        foreach (var tab in new[]{OverviewTab,LargeTab,DupeTab,MapTab}) tab.Tag=tab==sender ? "active" : null;
+        OverviewPane.Visibility=Visible(sender==OverviewTab);
         LargePane.Visibility=Visible(sender==LargeTab);
         DupePane.Visibility=Visible(sender==DupeTab);
         MapPane.Visibility=Visible(sender==MapTab);
         RefreshActions();
+    }
+
+    private void OpenOverview(object sender,RoutedEventArgs e)=>SwitchTab(OverviewTab,e);
+
+    private void OpenMap(object sender,RoutedEventArgs e)
+    {
+        if(active!=null || inventory==null) return;
+        parents.Clear();
+        ShowFolder(inventory.Root);
+        SwitchTab(MapTab,e);
+    }
+
+    private void PresentOverview(FileInventory scan,SpaceOverview overview)
+    {
+        bool partial=scan.Errors>0 || scan.Skipped>0;
+        var first=overview.Sources.FirstOrDefault();
+        OverviewList.ItemsSource=overview.Sources;
+        OverviewSummary.Text=first==null ? "" : $"主要占用　{first.Name}　{Units.Format(first.Bytes)}";
+        string quantity=partial && first==null ? "無法確認容量" : $"已讀取 {Units.Format(scan.Bytes)}";
+        string coverage=partial ? $"　部分結果 · 略過 {scan.Skipped:N0} 項，讀取失敗 {scan.Errors:N0} 項。" : "。";
+        OverviewNote.Text=quantity+coverage+(first==null
+            ? partial ? "請改選可讀取的資料夾。" : "這個資料夾沒有檔案。"
+            : "各來源只計一次，占比依已讀取的檔案大小計算。占用量不等於可釋放空間。")+overview.Notice;
+    }
+
+    private void ResetDetails()
+    {
+        detailRequest?.Cancel();
+        detailRequest=null;
+        OverviewFiles.ItemsSource=null;
+        OverviewDetailNote.Text="";
+        OverviewDetail.Visibility=Visibility.Collapsed;
+        OverviewHome.Visibility=Visibility.Visible;
+    }
+
+    private void CloseSource(object sender,RoutedEventArgs e)=>ResetDetails();
+
+    private async void ViewSource(object sender,RoutedEventArgs e)
+    {
+        if(active!=null || inventory==null || !OverviewPane.IsVisible ||
+            sender is not Button {DataContext:OverviewSource {CanInspect:true} source} ||
+            !OverviewList.Items.Contains(source)) return;
+        ResetDetails();
+        using var request=new CancellationTokenSource();
+        detailRequest=request;
+        var exclusions=excluded;
+        OverviewHome.Visibility=Visibility.Collapsed;
+        OverviewDetail.Visibility=Visibility.Visible;
+        OverviewDetailNote.Text="正在整理明細，返回總覽可取消。";
+        try
+        {
+            var rows=await LoadDetails(source,exclusions,request.Token);
+            if(detailRequest!=request || request.IsCancellationRequested) return;
+            OverviewFiles.ItemsSource=rows;
+            var hidden=source.Count-rows.Length;
+            OverviewDetailNote.Text=$"{source.Name}　共 {Units.Format(source.Bytes)}　僅供查看"+
+                (hidden==0 ? "" : $"　已隱藏 {hidden:N0} 個排除或受保護的檔案（仍計入占用）。");
+        }
+        catch(OperationCanceledException) when(request.IsCancellationRequested) { }
+        catch(Exception error) when(FileInventory.ReadFailure(error) || error is System.Security.SecurityException)
+        {
+            if(detailRequest==request) OverviewDetailNote.Text="無法安全顯示明細，請返回總覽後重新掃描。";
+        }
+        finally { if(detailRequest==request) detailRequest=null; }
     }
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
@@ -284,13 +368,30 @@ public partial class FilesPage : UserControl
 
     private void RefreshFileActions()
     {
-        FileActionsBar.Visibility=Visible(MapPane.Visibility!=Visibility.Visible);
+        bool map=MapPane.Visibility==Visibility.Visible;
+        FileActionsBar.Visibility=Visible(preview==null && (!map || inventory!=null) && OverviewPane.Visibility!=Visibility.Visible);
+        MapPane.IsEnabled=!handlingFiles;
+        ClearMarked.Visibility=Visible(map && marked.Count>0);
+        ClearMarked.IsEnabled=!handlingFiles;
+        PreviewFile.Visibility=Visible(!map);
         LargeList.IsEnabled=CopyList.IsEnabled=GroupList.IsEnabled=!handlingFiles;
-        int count=ActiveList?.SelectedItems.Count ?? 0;
+        int count=map ? marked.Count : ActiveList?.SelectedItems.Count ?? 0;
         var files=count is >0 and <=AnalysisFileActions.Limit
-            ? ActiveList!.SelectedItems.Cast<IndexedFile>().ToArray() : [];
-        string? hold=active!=null || filtering!=null ? "請等候讀取完成。" :
-            count>AnalysisFileActions.Limit ? $"已選 {count:N0} 個，最多 {AnalysisFileActions.Limit} 個。" : null;
+            ? map ? marked.Values.Select(row=>row.Source).OfType<IndexedFile>().ToArray()
+                : ActiveList!.SelectedItems.Cast<IndexedFile>().ToArray() : [];
+        bool batch=preview==null && inventory!=null && (map || LargePane.IsVisible && count>1);
+        ReviewBatch.Visibility=Visible(batch);
+        if(batch) ReviewSelected.Visibility=Visibility.Collapsed;
+        bool pending=active!=null || filtering!=null || map && layerRequest!=null;
+        ReviewBatch.IsEnabled=batch && !pending && count is >0 and <=BatchLimit;
+        ReviewBatch.Content=count==0 ? "核對回收…" : $"核對回收 {count:N0} 項…";
+        ReviewBatch.ToolTip=count==0 ? "勾選右側清單的檔案或資料夾。" :
+            count>BatchLimit ? $"請減少至 {BatchLimit} 項以內。" : pending ?
+            "請等候目前作業完成。" : "核對全部所選項目，包含其他層與篩選隱藏項目。確認前不會移動。";
+        string limits=$"開啟或定位 {AnalysisFileActions.Limit} 項"+(map || LargePane.IsVisible ? $"，核對回收 {BatchLimit} 項" : "");
+        string? hold=pending ? "請等候讀取完成。" :
+            count>AnalysisFileActions.Limit ? $"已選 {count:N0} 項。每次最多{limits}。" :
+            files.Length!=count ? "含掃描不完整或無法核對的項目。" : null;
         string? SetAction(Button button,AnalysisAction action,string tip)
         {
             string? reason=hold ?? AnalysisFileActions.BlockReason(action,files,excluded);
@@ -298,18 +399,27 @@ public partial class FilesPage : UserControl
             button.IsEnabled=reason==null;
             return reason;
         }
-        var open=SetAction(OpenFiles,AnalysisAction.Open,"以預設應用程式開啟所選的文字、PDF、Office 文件或圖片。請只開啟可信任的檔案。");
+        var open=SetAction(OpenFiles,AnalysisAction.Open,"開啟個人資料夾，或以預設程式開啟文件及圖片。請只開啟可信任的項目。");
         var reveal=SetAction(RevealFiles,AnalysisAction.Reveal,"在檔案總管中選取所選檔案，同資料夾的項目會一起顯示。");
         SetAction(PreviewFile,AnalysisAction.Preview,"以純文字顯示一個 UTF-8 或含標記的 UTF-16 檔案，最多讀取前 64 KiB。");
-        ActionStatus.Text=actionMessage ?? hold ?? (count==0 ? $"按住 Ctrl 或 Shift 可多選，最多 {AnalysisFileActions.Limit} 個。" :
+        if(map)
+        {
+            ActionStatus.Text=actionMessage ?? (count==0 ? "勾選右側清單，可跨資料夾選取。" :
+                $"已勾 {count:N0} 項（含其他層及隱藏項目）　"+(hold ?? (open!=null && reveal!=null ? reveal : "")));
+            return;
+        }
+        ActionStatus.Text=actionMessage ?? hold ?? (count==0 ? $"Ctrl 或 Shift 可多選。每次最多{limits}。" :
             $"已選 {count:N0} 個 · {Units.Format(files.Sum(file=>file.Size))}"+
-            (open!=null && reveal!=null ? "　"+reveal : count>1 ? "　多選時無法核對或指定保留。" : ""));
+            (open!=null && reveal!=null ? "　"+reveal : count>1 && DupePane.IsVisible ? "　多選時無法指定保留。" : ""));
     }
 
     private async void FileActionClick(object sender,RoutedEventArgs e)
     {
-        if(active!=null || filtering!=null || inventory is not {} snapshot || ActiveList is not {} list ||
-            list.SelectedItems.Count is <1 or >AnalysisFileActions.Limit || sender is not Button {IsEnabled:true}) return;
+        var list=ActiveList;
+        if(active!=null || filtering!=null || inventory is not {} snapshot || sender is not Button {IsEnabled:true} ||
+            (list==null && (!MapPane.IsVisible || layerRequest!=null || sender==PreviewFile))) return;
+        int count=list?.SelectedItems.Count ?? marked.Count;
+        if(count is <1 or >AnalysisFileActions.Limit) return;
         if(CanStart?.Invoke()==false)
         {
             ActionStatus.Text=actionMessage="請等候目前的操作完成後再試。";
@@ -317,7 +427,9 @@ public partial class FilesPage : UserControl
         }
         var action=sender==OpenFiles ? AnalysisAction.Open :
             sender==RevealFiles ? AnalysisAction.Reveal : AnalysisAction.Preview;
-        var files=list.SelectedItems.Cast<IndexedFile>().ToArray();
+        var files=list==null ? marked.Values.Select(row=>row.Source).OfType<IndexedFile>().ToArray() :
+            list.SelectedItems.Cast<IndexedFile>().ToArray();
+        if(files.Length!=count) return;
         var exclusions=excluded;
         int version=generation;
         using var request=new CancellationTokenSource();
@@ -348,6 +460,14 @@ public partial class FilesPage : UserControl
     {
         bool busy=active!=null;
         bool duplicates=DupePane.Visibility==Visibility.Visible;
+        bool overview=OverviewPane.Visibility==Visibility.Visible;
+        OverviewTab.IsEnabled=!busy;
+        OverviewMap.IsEnabled=!busy && inventory!=null && OverviewList.Items.Count>0;
+        OverviewMap.ToolTip=OverviewMap.IsEnabled ? "查看本次掃描範圍的完整分布圖。" : "請先完成掃描並取得可查看的檔案。";
+        OverviewBanner.Visibility=Visible(!overview && OverviewList.Items.Count>0);
+        DirectoryBar.Visibility=Visible(preview!=null || (MapPane.Visibility==Visibility.Visible && inventory!=null));
+        DirectoryBar.IsEnabled=!busy || (preview!=null && !active!.IsCancellationRequested);
+        ReviewSelected.Visibility=Visible(preview==null && !overview && MapPane.Visibility!=Visibility.Visible);
         bool multiple=CopyList.SelectedItems.Count>1;
         RefreshFileActions();
         var line=GroupList.SelectedItem as GroupLine;
@@ -357,7 +477,7 @@ public partial class FilesPage : UserControl
         PreferFolder.IsEnabled=Protection.IsEnabled=ProtectionPanel.IsEnabled=!busy;
         Unprotect.IsEnabled=NoReadRoots.SelectedItem!=null;
         ReviewSelected.IsEnabled=ReviewedTarget!=null;
-        ReviewCopies.Visibility=Visible(duplicates);
+        ReviewCopies.Visibility=Visible(preview==null && duplicates);
         ReviewCopies.IsEnabled=!busy && !multiple && pairs.Length>0;
         ReviewCopies.Content=pairs.Length==0 ? "批次核對副本…" : $"核對 {pairs.Length:N0} 份副本…";
         ReviewCopies.ToolTip=multiple ? "請先取消多選，批次核對會依各組的保留設定列出副本。" :
@@ -386,7 +506,14 @@ public partial class FilesPage : UserControl
 
     private void ResetScan()
     {
+        EndPreview();
         inventory=null;
+        marked.Clear();
+        actionMessage=null;
+        ResetDetails();
+        OverviewList.ItemsSource=null;
+        OverviewSummary.Text="";
+        OverviewNote.Text="請選擇要分析的本機位置，按「掃描檔案」查看主要占用來源。";
         duplicatePaths=new(StringComparer.OrdinalIgnoreCase);
         FileStatus.Foreground=(Brush)FindResource("Muted");
         FileStatus.Text=Ready;
@@ -430,12 +557,14 @@ public partial class FilesPage : UserControl
         var token=linked.Token;
         active=request;
         comparing=compare;
+        if(!compare) BeginPreview(version,token);
         ActivityChanged?.Invoke(compare ? "·比對" : "·掃描");
         RefreshActions();
         status.Text=compare ? "正在比對檔案內容…" : "正在掃描本機檔案屬性…";
-        IProgress<string> Report(TextBlock field)=>new Progress<string>(text=>
+        IProgress<string> CompareProgress()=>new Progress<string>(text=>
         {
-            if (active==request && generation==version && status==field && !token.IsCancellationRequested) field.Text=text;
+            if (active==request && generation==version && comparing && !token.IsCancellationRequested)
+                DupeStatus.Text=text;
         });
         string outcome="·完成";
         try
@@ -445,9 +574,18 @@ public partial class FilesPage : UserControl
             token.ThrowIfCancellationRequested();
             if (!compare)
             {
-                var result=await FileInventory.ScanAsync(root,Report(FileStatus),token);
+                var started=DateTime.UtcNow;
+                var locations=OverviewRoots;
+                var result=await FileInventory.ScanAsync(root,null,token,ReadDirectory,preview);
                 token.ThrowIfCancellationRequested();
+                if(generation!=version) return;
+                status.Text="正在整理占用來源…";
+                var overview=await Task.Run(()=>SpaceOverview.Create(result.Files,locations ?? RuleRoots.Current,started,token),token);
+                token.ThrowIfCancellationRequested();
+                if(generation!=version) return;
+                EndPreview();
                 inventory=result;
+                PresentOverview(result,overview);
                 bool partial=result.Errors>0 || result.Skipped>0;
                 status.Text=partial && result.Files.Length==0 ? "沒有可確認的檔案" :
                     $"已掃描 {result.Files.Length:N0} 個檔案　共 {Units.Format(result.Bytes)}";
@@ -458,7 +596,7 @@ public partial class FilesPage : UserControl
                 }
                 RefreshLarge();
                 ResetComparison();
-                ShowFolder(result.Root);
+                ShowFolder(result.Root,keepQuery:true);
             }
             if(find && inventory is {Files.Length:>=2} snapshot && minimum!=null)
             {
@@ -466,7 +604,7 @@ public partial class FilesPage : UserControl
                 status=DupeStatus;
                 status.Text="正在比對檔案內容…";
                 ActivityChanged?.Invoke("·比對");
-                var result=await DuplicateFinder.FindAsync(snapshot,minimum.Value,Report(DupeStatus),token);
+                var result=await DuplicateFinder.FindAsync(snapshot,minimum.Value,CompareProgress(),token);
                 token.ThrowIfCancellationRequested();
                 var previous=duplicatePaths;
                 var (lines,known,members)=await Task.Run(()=>
@@ -512,8 +650,11 @@ public partial class FilesPage : UserControl
         }
         finally
         {
+            EndPreview();
             active=null;
             comparing=false;
+            if(!find && version==generation && inventory!=null && !Query.IsDefault)
+                SwitchTab(MapTab,new RoutedEventArgs());
             ActivityChanged?.Invoke(IsVisible || version!=generation ? "" : outcome);
             RefreshActions();
         }
@@ -582,17 +723,24 @@ public partial class FilesPage : UserControl
         RefreshActions();
     }
 
-    private void ShowFolder(string? path)
+    private void ShowFolder(string? path,bool keepQuery=false)
     {
-        var items=path==null ? [] : inventory!.Children(path);
+        if(!keepQuery) ResetDirectoryQuery();
+        var rows=path==null ? [] : DirectoryQuery.Order(inventory!.MapRows(path),row=>row.Item).ToArray();
+        var items=rows.Select(row=>row.Item).ToArray();
         MapBack.IsEnabled=parents.Count>0;
         MapPath.Text=path ?? "";
         MapTotal.Text=items.Length==0 ? "" : Units.Format(items[0].Total);
-        MapList.ItemsSource=Treemap.Populate(MapCanvas,items,ItemClick,Locate);
+        layer=Treemap.Populate(MapCanvas,items,ItemClick,Locate);
+        for(int i=0;i<layer.Length;i++)
+        {
+            layer[i].Source=rows[i].Source;
+            layer[i].Marked=marked.ContainsKey(items[i].Path);
+        }
         MapEmpty.Visibility=Visible(MapCanvas.Children.Count==0);
         MapEmpty.Text=path==null ? "請先掃描本機資料夾。" :
             items.Length==0 ? "這一層沒有可列出的項目。" : "沒有可繪製面積的項目，請查看右側清單。";
-        MapHint.Text="面積代表檔案大小。點選資料夾進入下一層，點選檔案查看路徑。";
+        RefreshDirectory();
     }
 
     private void BackClick(object sender,RoutedEventArgs e)
@@ -627,6 +775,11 @@ public partial class FilesPage : UserControl
 
     private void Locate(Treemap.Entry entry)
     {
+        if(!Query.IsDefault && (layerRequest!=null || !MapList.Items.Contains(entry)))
+        {
+            ResetDirectoryQuery();
+            RefreshDirectory();
+        }
         MapList.SelectedItem=entry;
         MapList.ScrollIntoView(entry);
         MapHint.Text=entry.Detail;

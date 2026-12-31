@@ -1,4 +1,7 @@
+using Microsoft.Win32;
 using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -7,19 +10,56 @@ namespace LocalSweep;
 public partial class StatusWindow : Window
 {
     private CancellationTokenSource? sampling;
-    private readonly Func<CancellationToken,Task<StatusSnapshot>> sample;
+    private readonly Func<CancellationToken,CpuWatch?,Task<StatusSnapshot>> sample;
+    private readonly Func<bool,string?> pickPath;
+    private StatusSnapshot? displayed;
+    private FileStream? recording;
+    private long rows;
     private long generation;
+    internal Invocation Settings { get; private set; }=CommandRouter.Parse(["status","--watch"]);
 
-    public StatusWindow() : this(StatusSampler.SnapshotAsync) { live=true; }
-    private readonly bool live;
+    public StatusWindow() : this(StatusSampler.Sample) { }
 
     internal StatusWindow(Func<CancellationToken,Task<StatusSnapshot>> sample)
+        : this((token,_)=>sample(token)) { }
+
+    internal StatusWindow(Func<CancellationToken,CpuWatch?,Task<StatusSnapshot>> sample,Func<bool,string?>? pickPath=null)
     {
         this.sample=sample;
+        this.pickPath=pickPath ?? PickPath;
         InitializeComponent();
+        DescribeSettings();
         Viewport.Fit(this);
         Loaded+=(_,_)=>Start();
-        Closed+=(_,_)=>Stop();
+        Closed+=(_,_)=>{ Stop(); EndRecording(); };
+    }
+
+    private void DescribeSettings()
+    {
+        static string Duration(TimeSpan value) =>
+            value.TotalHours>=1 && value.TotalHours%1==0 ? $"{value.TotalHours} 小時" :
+            value.TotalMinutes>=1 && value.TotalMinutes%1==0 ? $"{value.TotalMinutes} 分鐘" :
+            value.TotalSeconds>=1 ? $"{value.TotalSeconds} 秒" : $"{value.TotalMilliseconds} 毫秒";
+        ActiveSettings.Text=$"每 {Duration(Settings.Interval)} 取樣 · "+(Settings.Alerts
+            ? $"CPU 超過 {Settings.Threshold}% 持續 {Duration(Settings.Window)} 時警示" : "CPU 警示已關閉");
+    }
+
+    private void ApplyClick(object sender,RoutedEventArgs e)
+    {
+        try
+        {
+            Settings=CommandRouter.Parse(["status","--watch","--interval",SampleInterval.Text,
+                "--proc-cpu-threshold",CpuThreshold.Text,"--proc-cpu-window",CpuWindow.Text,
+                CpuAlerts.IsChecked==true ? "--proc-cpu-alerts=true" : "--proc-cpu-alerts=false"]);
+        }
+        catch (ArgumentException)
+        {
+            SettingsMessage.Text="未套用。請確認兩個期間皆為 1ms 至 24h，CPU 門檻請填非負數字，小數點用「.」。";
+            return;
+        }
+        DescribeSettings();
+        SettingsMessage.Text=sampling==null ? "已套用。下次取樣時生效。" : "已套用，重新計算 CPU 警示時間。";
+        if (sampling!=null) Start();
     }
 
     private void Stop()
@@ -36,25 +76,31 @@ public partial class StatusWindow : Window
         using var lifetime=new CancellationTokenSource();
         sampling=lifetime;
         var token=lifetime.Token;
-        var watch=new CpuWatch(100,TimeSpan.FromMinutes(5));
+        var watch=Settings.Alerts ? new CpuWatch(Settings.Threshold,Settings.Window) : null;
         Pause.Content="暫停";
         Timestamp.Text="正在取樣…";
+        UpdateRecording();
         try
         {
             while (!token.IsCancellationRequested)
             {
                 long tick=Stopwatch.GetTimestamp();
-                var data=live ? await StatusSampler.Sample(token,watch) : await sample(token);
+                var data=await sample(token,watch);
                 if (generation!=current || token.IsCancellationRequested) return;
                 Render(data);
-                var delay=TimeSpan.FromSeconds(1)-Stopwatch.GetElapsedTime(tick);
-                await Task.Delay(delay>TimeSpan.Zero ? delay : TimeSpan.FromMilliseconds(50),token);
+                if (recording!=null) Append(data);
+                var delay=Settings.Interval-Stopwatch.GetElapsedTime(tick);
+                await Task.Delay(delay.TotalMilliseconds>=1 ? delay : TimeSpan.FromMilliseconds(1),token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             if (generation!=current) return;
+            EndRecording();
+            displayed=null;
+            SaveSnapshot.IsEnabled=RecordStream.IsEnabled=false;
+            SaveSnapshot.ToolTip=RecordStream.ToolTip="請重新取樣後再另存。";
             Cards.Visibility=Visibility.Hidden;
             Timestamp.Text="取樣中斷，請重新取樣";
             Notice.Text=$"無法讀取即時資料（{ex.GetType().Name}）";
@@ -69,8 +115,98 @@ public partial class StatusWindow : Window
         Stop();
         Pause.Content="繼續";
         Timestamp.Text="已暫停 · "+Timestamp.Text;
+        UpdateRecording();
     }
     private void CloseClick(object sender,RoutedEventArgs e) => Close();
+
+    private string? PickPath(bool stream)
+    {
+        string extension=stream ? "ndjson" : "json";
+        var picker=new SaveFileDialog
+        {
+            Title=stream ? "錄製監控資料至新檔案" : "另存目前快照至新檔案",
+            Filter=$"{extension.ToUpperInvariant()}|*.{extension}",DefaultExt="."+extension,
+            FileName=$"LocalSweep-status-{DateTime.Now:yyyyMMdd-HHmmss}.{extension}",
+            OverwritePrompt=false
+        };
+        return picker.ShowDialog(this)==true ? picker.FileName : null;
+    }
+
+    private void SaveClick(object sender,RoutedEventArgs e)
+    {
+        // Keep the sample the user clicked, even while the file dialog pumps new updates.
+        if (displayed is not { } snapshot) return;
+        SaveStatus.ToolTip=null;
+        try
+        {
+            var path=pickPath(false);
+            if (path==null) { SaveStatus.Text="已取消另存。"; return; }
+            LocalArchive.Export(path,CommandRouter.Envelope("status",snapshot));
+            SaveStatus.Text=$"已另存 {snapshot.CollectedAt:HH:mm:ss} 的快照至 {Path.GetFileName(path)}";
+            SaveStatus.ToolTip=path;
+        }
+        catch (Exception ex) { SaveStatus.Text="另存失敗，請選用新的本機 .json 檔名。"+ex.Message; }
+    }
+
+    private void RecordClick(object sender,RoutedEventArgs e)
+    {
+        if (recording!=null) { EndRecording(); return; }
+        if (displayed==null || sampling==null) return;
+        try
+        {
+            var path=pickPath(true);
+            if (path==null) { StreamStatus.Text="已取消錄製。"; return; }
+            if (displayed==null || sampling==null || !IsVisible) { StreamStatus.Text="未錄製，請重新取樣。"; return; }
+            recording=LocalArchive.OpenNew(path,ndjson:true);
+            rows=0;
+            RecordStream.Content="停止錄製";
+            RecordStream.ToolTip="停止並關閉目前的 NDJSON 檔案。";
+            Append(displayed);
+        }
+        catch (Exception ex) { StreamStatus.Text="無法開始錄製，請選用新的本機 .ndjson 檔名。"+ex.Message; }
+    }
+
+    private void Append(StatusSnapshot data)
+    {
+        if (recording==null) return;
+        try
+        {
+            var line=JsonSerializer.SerializeToUtf8Bytes(CommandRouter.Envelope("status",data));
+            recording.Write(line);
+            recording.WriteByte((byte)'\n');
+            recording.Flush();
+            rows++;
+            UpdateRecording();
+        }
+        catch (Exception ex) { EndRecording(ex); }
+    }
+
+    private void EndRecording(Exception? error=null)
+    {
+        if (recording==null) return;
+        var output=recording;
+        recording=null;
+        try { output.Dispose(); }
+        catch (Exception ex) { error??=ex; }
+        RecordStream.Content="錄製 NDJSON";
+        UpdateRecording();
+        StreamStatus.Text=error==null ? $"已停止錄製 · 共 {rows:N0} 筆 · {output.Name}" :
+            $"錄製中斷，檔案可能不完整。請檢查 {output.Name}。{error.Message}";
+    }
+
+    private void UpdateRecording()
+    {
+        if (recording!=null)
+        {
+            string state=sampling==null ? "錄製已暫停" : "錄製中";
+            StreamStatus.Text=$"{state} · 已寫入 {rows:N0} 筆 · {Path.GetFileName(recording.Name)}";
+            return;
+        }
+        if (displayed==null) return;
+        RecordStream.IsEnabled=sampling!=null;
+        RecordStream.ToolTip=sampling==null ? "請先繼續取樣，再開始錄製。" :
+            "從目前快照開始，每次取樣新增一行。暫停時不寫入，關閉視窗會停止錄製。";
+    }
 
     private static string Percent(double? value) => value.HasValue ? $"{value:N1}%" : "—";
     private static string Size(long? bytes) => bytes.HasValue ? $"{bytes/1073741824d:N1} GiB" : "—";
@@ -85,8 +221,12 @@ public partial class StatusWindow : Window
     }
     private void Render(StatusSnapshot data)
     {
+        displayed=data;
+        SaveSnapshot.IsEnabled=true;
+        SaveSnapshot.ToolTip="將畫面上的快照另存為新的 JSON 檔案，包含程序與網路介面名稱。";
+        if (recording==null) UpdateRecording();
         Cards.Visibility=Visibility.Visible;
-        Timestamp.Text=$"更新於 {data.CollectedAt:HH:mm:ss} · 約每秒取樣 · — 表示資料不足";
+        Timestamp.Text=$"更新於 {data.CollectedAt:HH:mm:ss} · — 表示資料不足";
         Health.Text=data.HealthScore.HasValue ? $"{data.HealthScore} / 100" : "未評分";
         Basis.Text=data.HealthBasis;
         var up=TimeSpan.FromSeconds(data.UptimeSeconds);
@@ -96,7 +236,10 @@ public partial class StatusWindow : Window
         Cores.Text=string.Join("    ",data.LogicalCpuPercent.Select((v,i)=>$"#{i}  {Percent(v)}"));
         Memory.Text=$"記憶體   {Percent(data.MemoryPercent)}";
         Meter(MemoryBar,data.MemoryPercent);
-        MemoryAlert.Text=data.MemoryDiagnosis ?? "";
+        MemoryLeader.Text=data.TopMemoryProcess is { } top
+            ? $"工作集最大 · {top.Name}（PID {top.Id}） {top.WorkingSetBytes/1048576d:N1} MiB"
+            : "工作集最大 · 無可用資料";
+        MemoryAlert.Text="記憶體用量偏高，已超過 88%。";
         MemoryAlert.Visibility=data.MemoryDiagnosis==null ? Visibility.Collapsed : Visibility.Visible;
         Available.Text=$"可用 {Size(data.AvailableMemoryBytes)}  /  共 {Size(data.TotalMemoryBytes)}";
         Activity.Text=$"讀取 {Rate(data.ReadBytesPerSecond)}    寫入 {Rate(data.WriteBytesPerSecond)}";

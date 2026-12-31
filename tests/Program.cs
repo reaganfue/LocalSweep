@@ -32,6 +32,22 @@ void Check(string name, bool ok)
     Console.WriteLine((ok ? "PASS " : "FAIL ") + name);
     if (!ok) failed++;
 }
+ProjectCapacityChecks.Run(basePath,Check);
+if(args.Contains("--capacity-only")) return failed==0 ? 0 : 1;
+await ProjectGroupChecks.Run(basePath,Check);
+if(args.Contains("--projects-only")) return failed==0 ? 0 : 1;
+InstallFootprintChecks.Run(basePath,Check);
+InstallationSizeChecks.Run(Check);
+if(args.Contains("--sizes-only")) return failed==0 ? 0 : 1;
+RemovalAdvisoryChecks.Run(Check);
+await InstallerGateChecks.Run(Check);
+if(args.Contains("--compatibility-only")) return failed==0 ? 0 : 1;
+DiskReceiptChecks.Run(Check);
+DiagnosisChecks.Core(Check);
+await DiagnosisChecks.Sequence(Check);
+if(args.Contains("--diagnosis-only")) return failed==0 ? 0 : 1;
+AiReleaseChecks.Run(basePath,Check);
+if(args.Contains("--ai-releases-only")) return failed==0 ? 0 : 1;
 await ParityMaintenanceChecks.Run(basePath,Check);
 if(args.Contains("--parity-maintenance-only")) return failed==0 ? 0 : 1;
 // Keep the full SHA-512 fixture below MAX_PATH even in the longer Actions checkout.
@@ -52,13 +68,15 @@ var expected = new[] {
     Seed(@"Google\Chrome\User Data\Default\Code Cache\js\index"),
     Seed(@"Microsoft\Edge\User Data\Default\Code Cache\js\abc"),
     Seed(@"npm-cache\_logs\install.LOG"),
-    Seed(@"pip\Cache\http-v2\a\b\response.body"),
+    Seed(@"pip\Cache\http-v2\a\b\c\d\e\abcdefffffffffffffffffffffffffffffffffffffffffffffffffff.body"),
     Seed(@"pip\Cache\wheels\pkg\abc.whl"),
     Seed(@"NuGet\v3-cache\feed\index.dat")
 };
 Seed(@"Google\Chrome\User Data\Default\History");
 Seed(@"Microsoft\Edge\User Data\Default\Code Cache\jsOld\abc");
 Seed(@"npm-cache\_logs\other.txt");
+Seed(@"pip\Cache\http-v2\a\b\response.body");
+Seed(@"pip\Cache\http-v2\a\diary.body");
 Seed(@"pip\Cache\http-v2\fresh",3);
 Seed(@"pip\Cache\wheels\project.py");
 Seed(@"NuGet\v3-cache\credentials.config");

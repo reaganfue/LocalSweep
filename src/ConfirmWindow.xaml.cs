@@ -30,7 +30,7 @@ public partial class ConfirmWindow : Window
                 .GroupBy(i=>i.File.Rule.Group).Select(group=>group.Key switch
                 {
                     "開發專案" => $"專案快取 {group.Count():N0} 個，之後可能要連線重建",
-                    "進階清理" => $"進階項目 {group.Count():N0} 筆，目錄將連同全部內容移動。請先停止建置及寫入",
+                    "進階清理" => ScopeDescription(group),
                     "安裝檔" => $"安裝或下載檔 {group.Count():N0} 個，可能失去離線安裝或續傳能力",
                     _ => $"顯示卡快取 {group.Count():N0} 個，重新編譯可能造成短暫卡頓"
                 });
@@ -42,6 +42,15 @@ public partial class ConfirmWindow : Window
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         Loaded+=(_,_)=>Decline.Focus();
+    }
+
+    private static string ScopeDescription(IEnumerable<WorkItem> items)
+    {
+        int folders=items.Count(item=>item.Proof?.Folder==true);
+        int files=items.Count()-folders;
+        if(folders==0) return $"{files:N0} 個檔案，請先確認已停止寫入";
+        string prefix=files==0 ? "" : $"{files:N0} 個檔案及 ";
+        return $"{prefix}{folders:N0} 個資料夾，資料夾會連同全部內容移動。請先停止建置及寫入";
     }
 
     private void ShowQuickPlan(CleanupPlan plan)

@@ -41,8 +41,8 @@
                     </WrapPanel.Resources>
                     <CheckBox Name="Electron" Content="Electron 舊更新" ToolTip="只核對超過 30 天的安裝快取，保留待更新檔。"/>
                     <CheckBox Name="NvidiaOta" Content="NVIDIA OTA" ToolTip="請先勾選「含系統項目」。回收需系統管理員權限。"/>
-                    <CheckBox Name="AI" Content="AI 快取與模型" ToolTip="可重建的編譯快取另行勾選，模型只統計大小。"/>
-                    <CheckBox Name="Packages" Content="Python、Node、Rust" ToolTip="含 uv 與 Conda。共用內容只供查看。"/>
+                    <CheckBox Name="AI" Content="AI 快取、模型與舊版" ToolTip="模型與 Claude、Codex、Cursor Agent、Copilot CLI 舊版只供查看。僅可勾選已核對的編譯快取。"/>
+                    <CheckBox Name="Packages" Content="開發工具與套件" ToolTip="含 Python、Node、Rust、Go、mise 等。共用套件只供查看，舊建置檔另行核對。"/>
                     <CheckBox Name="VirtualDisks" Content="Docker／WSL 盤點" ToolTip="只統計虛擬磁碟檔案大小，請由原工具管理。"/>
                 </WrapPanel>
                 <WrapPanel>
@@ -58,12 +58,27 @@
             <TextBlock Name="Notice" Margin="0,6,0,10" Foreground="#855319" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             <DockPanel>
                 <Button DockPanel.Dock="Right" Name="Review" Content="演練並核對清單…" Click="ReviewClick" Style="{StaticResource Main}" IsEnabled="False"/>
+                <Button DockPanel.Dock="Right" Name="ElevateSystem" Click="ElevateSystemClick"
+                        Margin="0,0,10,0" Style="{StaticResource Outline}" IsEnabled="False" Visibility="Collapsed"
+                        AutomationProperties.Name="管理員回收此項" ToolTipService.ShowOnDisabled="True">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock FontFamily="{StaticResource Symbols}" Text="&#xEA18;" Margin="0,0,6,0"/>
+                        <TextBlock Text="管理員回收此項…"/>
+                    </StackPanel>
+                </Button>
                 <Button DockPanel.Dock="Right" Name="CloseAction" Content="關閉" IsCancel="True" Margin="0,0,10,0"/>
                 <TextBlock Name="Totals" FontWeight="SemiBold" Foreground="#174ECF" TextWrapping="Wrap"/>
             </DockPanel>
         </StackPanel>
         <Border Style="{StaticResource Card}" Padding="16">
             <DockPanel>
+                <DockPanel Name="ProjectBar" DockPanel.Dock="Top" Margin="0,0,0,9" Visibility="Collapsed">
+                    <Button Name="SelectProject" Content="勾選這組產物" DockPanel.Dock="Right"
+                        Click="SelectProjectClick" Style="{StaticResource Outline}" ToolTipService.ShowOnDisabled="True"/>
+                    <TextBlock Text="專案可選容量" DockPanel.Dock="Left" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                    <ComboBox Name="ProjectGroups" SelectionChanged="GroupChanged" Margin="0,0,8,0" Padding="8,4"
+                        VerticalContentAlignment="Center" AutomationProperties.Name="依可選容量排序的專案" />
+                </DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
                     <Button DockPanel.Dock="Right" Content="全部取消" Click="ClearClick" Name="Clear"/>
                     <Button DockPanel.Dock="Right" Content="勾選可見項目" Click="SelectClick" Name="Select"/>
@@ -84,7 +99,7 @@
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="160"/><ColumnDefinition/><ColumnDefinition Width="125"/></Grid.ColumnDefinitions>
                                 <CheckBox IsChecked="{Binding Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Allowed}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Path}"/>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="{Binding Category}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Heading}" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="{Binding Cost}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" Margin="0,0,10,0">

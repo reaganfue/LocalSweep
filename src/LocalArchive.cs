@@ -69,13 +69,19 @@ internal sealed class LocalArchive(string? directory=null)
         return Scanner.LocalDirectory(full);
     }
 
+    internal static FileStream OpenNew(string path,bool ndjson=false)
+    {
+        string extension=ndjson ? ".ndjson" : ".json";
+        if (Path.GetFullPath(path)!=path || !path.EndsWith(extension,StringComparison.OrdinalIgnoreCase) ||
+            path.AsSpan(3).Contains(':')) throw new IOException($"請另存新的本機 {extension} 檔案。");
+        VerifiedFolder(Path.GetDirectoryName(path)!,false);
+        return new FileStream(path,FileMode.CreateNew,FileAccess.Write,ndjson ? FileShare.Read : FileShare.None);
+    }
+
     internal static void Export(string path,object value)
     {
-        if (Path.GetFullPath(path)!=path || !path.EndsWith(".json",StringComparison.OrdinalIgnoreCase) ||
-            path.AsSpan(3).Contains(':')) throw new IOException("請另存新的本機 JSON 檔案。");
-        VerifiedFolder(Path.GetDirectoryName(path)!,false);
         var bytes=JsonSerializer.SerializeToUtf8Bytes(value,Format);
-        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        using var output=OpenNew(path);
         output.Write(bytes);
         output.Flush(true);
     }
@@ -118,13 +124,8 @@ internal sealed class LocalArchive(string? directory=null)
     {
         if (prefs.ExclusionSnapshot==false && prefs.Exclusions is {Length:>0})
             throw new InvalidDataException("排除清單與快照設定不符。");
-        foreach(var list in new[]{prefs.Exclusions,prefs.Projects})
-        {
-            var seen=new Exclusions();
-            if(list==null || list.Length>4096 || list.Any(p=>string.IsNullOrEmpty(p)||seen.Add(p)!=null) ||
-                !list.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(seen.Entries,StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException("路徑無效、重複或清單過長。");
-        }
+        Exclusions.Parse(prefs.Exclusions,allowPatterns:true);
+        Exclusions.Parse(prefs.Projects,allowPatterns:false);
     }
     internal void Load()
     {

@@ -11,7 +11,8 @@ public partial class MainWindow
     private void LoadPreferences()
     {
         archive.Load();
-        foreach(string path in archive.Options.Exclusions) review.Exclude(path);
+        foreach(string path in archive.Options.Exclusions)
+            if(review.ExcludeRule(path) is string error) throw new InvalidDataException(error);
         if(archive.Warning!=null){message=archive.Warning;ShowPage(current);}
         if(archive.Options.CheckUpdates) Loaded+=CheckVersion;
     }
@@ -65,12 +66,30 @@ public partial class MainWindow
         // Ordinary tools still need every known duplicate in their exclusion snapshot.
         var protectedPaths=pairs ? review.CopyExclusions() : CleanupExclusions(review,FilesView.DuplicatePaths,null);
         var dialog=new ExtendedWindow(recycleBin!=null && archive.Warning==null,protectedPaths,
-            path ?? (Target.Text.Length<=3 ? "" : Target.Text),path==null ? archive.Options.Projects : [],items,mode){Owner=this};
+            path ?? (Target.Text.Length<=3 ? "" : Target.Text),path==null ? archive.Options.Projects : [],items,mode)
+        {
+            Owner=this,
+            SystemSession=recycleBin is WindowsRecycleBin && archive.Warning==null && items==null ?
+                SystemCleanupSession.Current : null,
+            InvalidateSystem=InvalidateSystemResults
+        };
         if(dialog.ShowDialog()==true && dialog.Order is {} order && Available && recycleBin!=null && archive.Warning==null)
         {
             if(AnalysisBlocksChanges()) return;
             await Execute(order,recycleBin);
         }
+    }
+
+    internal void InvalidateSystemResults(string notice)
+    {
+        // The elevated helper owns the Shell receipt. Do not manufacture a
+        // restorable history row or keep a usable pre-operation scan.
+        FilesView.InvalidateResults();
+        ResetResults();
+        RecentResult.Text="";
+        RecentResult.ToolTip=null;
+        message=notice;
+        ShowPage(Page.Home);
     }
 
     private void Remember(string action,IEnumerable<EventItem> items)
@@ -84,7 +103,10 @@ public partial class MainWindow
     private async void AdvancedClick(object sender,RoutedEventArgs e)
     {
         if(!Available || AnalysisBlocksChanges()) return;
-        var dialog=new AdvancedAppsWindow(recycleBin is WindowsRecycleBin && archive.Warning==null){Owner=this};
+        var dialog=new AdvancedAppsWindow(recycleBin is WindowsRecycleBin && archive.Warning==null)
+        {
+            Owner=this,SizeExclusions=archive.Warning==null ? review.CopyExclusions() : null
+        };
         bool residue=dialog.ShowDialog()==true;
         Remember("解除安裝",dialog.CompletedResults.Select(r=>new EventItem("",0,"解除安裝",r)));
         if(current==Page.Apps) AppsView.Activate();
@@ -97,6 +119,31 @@ public partial class MainWindow
         if(!Available || AnalysisBlocksChanges()) return;
         try
         {
+            if(current==Page.Files && sender==FilesView.ReviewBatch)
+            {
+                if(recycleBin==null || ArchiveBlocksCleanup()) return;
+                var batch=await FilesView.PrepareBatchAsync(review.CopyExclusions());
+                if(batch==null || !Available || current!=Page.Files || AnalysisBlocksChanges()) return;
+                if(batch.Included.Length==0)
+                {
+                    MessageBox.Show(this,string.Join("\n",batch.Skipped.GroupBy(s=>s.Reason)
+                        .Select(group=>$"{group.Count():N0} 項　{group.Key}")),"沒有可回收的項目");
+                    return;
+                }
+                var order=CleanupExecution.Reviewed(batch.Included);
+                var dialog=new ConfirmWindow(order){Owner=this};
+                dialog.Description.Text=$"納入 {batch.Included.Length:N0} 項　略過 {batch.Skipped.Length:N0} 項　"+
+                    $"所選含其他層或篩選隱藏 {batch.Hidden:N0} 項。請確認已保留需要的檔案。";
+                if(batch.Skipped.Length>0)
+                {
+                    dialog.Skipped.Header=$"查看略過的 {batch.Skipped.Length:N0} 項與原因";
+                    dialog.SkippedFiles.ItemsSource=batch.Skipped;
+                    dialog.Skipped.Visibility=Visibility.Visible;
+                }
+                if(dialog.ShowDialog()==true && Available && current==Page.Files && !AnalysisBlocksChanges() &&
+                    !ArchiveBlocksCleanup()) await Execute(order,recycleBin);
+                return;
+            }
             if(current==Page.Files && sender==FilesView.ReviewCopies)
             {
                 if(FilesView.ReviewedCopies is {Length:>0} copies) await OpenExtended(copies);

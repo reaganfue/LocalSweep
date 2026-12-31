@@ -26,8 +26,9 @@ internal static class RemovalSteam
     internal static IEnumerable<uint> Claims(RemovalItem other)
     {
         if (Id(other.Registration?.Key.Trim()) is uint key) yield return key;
-        foreach (Match match in Claim.Matches(other.Command))
-            if (Number(match.Groups[1].Value) is uint uri) yield return uri;
+        foreach (string value in new[]{other.Command,other.QuietCommand})
+            foreach (Match match in Claim.Matches(value))
+                if (Number(match.Groups[1].Value) is uint uri) yield return uri;
     }
 
     internal static (string File,string Uri)? Parse(RemovalItem item)

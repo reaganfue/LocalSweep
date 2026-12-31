@@ -109,6 +109,7 @@ internal static class MaintenanceChecks
 
     internal static async Task RunWindows(Action<string,bool> check,Action<string,Window> save)
     {
+        await StatusSettingsChecks.Run(check,save);
         var data=MaintenanceService.WindowPreview() with {Administrator=false,ExternalPower=true};
         await ParityMaintenanceChecks.Windows(data,check,save);
         await CheckChannel(data,check);

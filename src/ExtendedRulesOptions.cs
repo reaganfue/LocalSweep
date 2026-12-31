@@ -63,6 +63,9 @@ internal static partial class ExtendedRules
             foreach (var (path,tool) in new[]
             {
                 (L(@"pip\Cache\selfcheck"),"Python pip"),(L(@"pip\Cache\http"),"Python pip"),
+                (L(@"mise\cache"),"mise"),(L(@"NuGet\plugins-cache"),"NuGet 外掛"),
+                (P(@"go\pkg\mod\cache\download"),"Go 模組"),
+                (Path.Combine(roots.Roaming,@"terraform.d\plugin-cache"),"Terraform"),
                 (L(@"uv\cache"),"uv"),(L(@"npm-cache\_cacache"),"Node npm"),
                 (L(@"npm-cache\_npx"),"Node npx"),(L(@"pnpm\store"),"Node pnpm"),
                 (L(@"Yarn\Cache"),"Node Yarn"),(P(RuleCatalog.BunCache),"Bun"),
@@ -70,10 +73,16 @@ internal static partial class ExtendedRules
                 (P(@".conda\pkgs\cache"),"Conda"),(P(@"anaconda3\pkgs\cache"),"Conda"),
                 (P(@"miniconda3\pkgs\cache"),"Conda")
             })
-                if (Folder(path)) yield return Inventory(path,tool,tool+" 可能跨專案共用。請用原工具核對快取及離線需求。",token);
+                if (!options.Overlaps(path) && Folder(path))
+                    yield return Inventory(path,tool,PackageNote(tool),token);
+            string gh=Path.Combine(roots.Roaming,"GitHub CLI");
+            if(!options.Overlaps(gh) && Folder(gh))
+                yield return Inventory(gh,"GitHub CLI","只盤點第一層超過 7 天的 JSON 大小。設定與權杖保留。",token,oldJson:true);
+            foreach(var item in GoCache(roots,options,token)) yield return item;
         }
         if (options.AI)
         {
+            foreach(var item in AiReleases(roots,options,token)) yield return item;
             foreach (var (path,tool) in new[]{(P(@".ollama\models"),"Ollama"),(P(@".lmstudio\models"),"LM Studio"),
                 (P(@".cache\huggingface\hub"),"Hugging Face")})
                 if (LocalFolder(path,true)) yield return Inventory(path,tool,tool+" 的模型或資料集可能是唯一副本。請在原工具管理。",token);
@@ -108,10 +117,13 @@ internal static partial class ExtendedRules
         catch(Exception e) when(ReadFailure(e)){return null;}
     }
 
-    private static IEnumerable<ExtendedTarget> NvidiaTasks(RuleRoots roots,CancellationToken token)
+    private static IEnumerable<ExtendedTarget> NvidiaTasks(RuleRoots roots,CancellationToken token,
+        SystemCleanupTarget? original=null)
     {
         string framework=Path.Combine(roots.ProgramData,@"NVIDIA Corporation\NVIDIA app\UpdateFramework");
         string root=Path.Combine(framework,"ota-artifacts");
+        if(original!=null && (original.Root!=root || original.Rule!="extra.ota" ||
+            !Scanner.Within(original.Path,root))) yield break;
         DirectoryInfo[] List(string path)
         {
             if (!Folder(path)) return [];
@@ -123,12 +135,14 @@ internal static partial class ExtendedRules
             catch(Exception e) when(ReadFailure(e)){return [];}
         }
         var idle=new Lazy<bool>(()=>ProjectRules.UpdateIdle(root));
-        foreach (var component in List(root))
-        foreach (var container in new[]{component.FullName,Path.Combine(component.FullName,"post-processing")})
+        foreach (var component in List(root).Where(c=>original==null || Scanner.Within(original.Path,c.FullName)))
+        foreach (var container in new[]{component.FullName,Path.Combine(component.FullName,"post-processing")}
+            .Where(c=>original==null || c==Path.GetDirectoryName(original.Path)))
         foreach (var dir in List(container))
         {
             token.ThrowIfCancellationRequested();
-            if (dir.Name.Length!=32 || !dir.Name.All(char.IsAsciiHexDigit) || !Folder(dir.FullName)) continue;
+            if (original!=null && original.Path!=dir.FullName || dir.Name.Length!=32 ||
+                !dir.Name.All(char.IsAsciiHexDigit) || !Folder(dir.FullName)) continue;
             string status=Path.Combine(framework,"status",component.Name);
             var target=FileIdentity.Read(dir.FullName,directory:true);
             var parent=FileIdentity.Read(container,directory:true);
@@ -137,8 +151,9 @@ internal static partial class ExtendedRules
             {
                 try
                 {
-                    if (!Administrator()) return Elevated;
-                    if (parent==null || target==null || !Folder(dir.FullName) ||
+                    if (parent==null || target==null) return Unknown;
+                    if (original==null && !Administrator()) return Elevated;
+                    if (!Folder(dir.FullName) ||
                         FileIdentity.Read(container,directory:true)!=parent ||
                         FileIdentity.Read(dir.FullName,directory:true)!=target ||
                         !Folder(status) || !Unpinned(status,dir.Name))
@@ -151,8 +166,18 @@ internal static partial class ExtendedRules
                 catch(Exception e) when(ReadFailure(e) || e is JsonException or InvalidOperationException){return Unknown;}
             }
             string? hold=Block(token,false);
+            SystemCleanupTarget? systemItem=null;
+            if(hold==Elevated && parent is {} parentId && target is {} identity)
+            {
+                try
+                {
+                    if(!InactiveReport(dir.FullName,rule,token)) hold=Unknown;
+                    else systemItem=ScopeProof.DescribeSystemFolder(dir.FullName,root,parentId,identity,token);
+                }
+                catch(Exception e) when(ReadFailure(e)){hold=Unknown;}
+            }
             yield return new(dir.FullName,SystemCategory,"NVIDIA OTA 舊更新工作。回收後可能須下載整份套件。",true,
-                ()=>hold==null && Block(default,true)==null,hold){Cost="須下載"};
+                ()=>hold==null && Block(default,true)==null,hold){Cost="須下載",SystemItem=systemItem};
         }
     }
 
@@ -176,7 +201,7 @@ internal static partial class ExtendedRules
     }
 
     // Metadata only. A skipped item makes the observed total a lower bound.
-    private static ExtendedTarget Inventory(string path,string owner,string reason,CancellationToken token)
+    private static ExtendedTarget Inventory(string path,string owner,string reason,CancellationToken token,bool oldJson=false)
     {
         long size=0;
         bool partial=false;
@@ -193,7 +218,10 @@ internal static partial class ExtendedRules
                 {
                     token.ThrowIfCancellationRequested();
                     if (++count>250000){partial=true;stack.Clear();break;}
-                    if ((item.Attributes&FileInventory.Skip)!=0 || ProtectedPaths.NoRead(item.FullName))
+                    if (oldJson && (item is not FileInfo || !item.Extension.Equals(".json",Ignore) ||
+                        !Scanner.Old(item.CreationTimeUtc,item.LastWriteTimeUtc,DateTime.UtcNow))) continue;
+                    if ((item.Attributes&FileInventory.Skip)!=0 || ProtectedPaths.NoRead(item.FullName) ||
+                        (!ProtectedPaths.InventoryOnly(path) && ProtectedPaths.Contains(item.FullName,new(path,"",""))))
                         partial=true;
                     else if(item is DirectoryInfo) stack.Push(item.FullName);
                     else if(FileIdentity.Inspect(item.FullName) is {} file) size=checked(size+file.Size);

@@ -13,12 +13,16 @@ internal sealed record RemovalItem(string Name,string Id,string Source,string Ve
 {
     internal AppEntry? Registration { get; init; }
     internal string Command { get; init; }="";
+    internal string QuietCommand { get; init; }="";
     internal string Icon { get; init; }="";
     internal bool UnclearLocation { get; init; }
     internal string OwnerParent { get; init; }="";
     internal bool Hidden { get; init; }
     internal RemovalExecutable? Uninstaller { get; init; }
     internal string Family { get; init; }="";
+    internal bool Measured {get;init;}
+    public string SizeSource=>Measured ? "Measured" : SizeBytes is >0 ? "Estimated" : "Unknown";
+    public string SizeNote {get;init;}="";
     public string Size => SizeBytes is long n ? Units.Format(n) : "未知";
     public bool CanSelect => Restriction.Length==0;
     internal string Key => Type switch
@@ -40,7 +44,23 @@ internal sealed record RemovalItem(string Name,string Id,string Source,string Ve
 
 internal sealed class RemovalCatalog
 {
+    [System.Text.Json.Serialization.JsonIgnore]
     public RemovalItem[] Items { get; }
+    [System.Text.Json.Serialization.JsonPropertyName("Items")]
+    public RemovalItem[] ReportItems => display==null ? Items : Search("",0).Select(Display).ToArray();
+    private readonly Dictionary<RemovalItem,RemovalItem>? display;
+    internal string? SizeScope {get;}
+    internal RemovalItem Display(RemovalItem item)=>display?.GetValueOrDefault(item) ?? item;
+    internal RemovalCatalog(RemovalCatalog source,Dictionary<RemovalItem,RemovalItem> display,string? scope)
+    {
+        Items=source.Items;
+        All=source.All;
+        Errors=source.Errors;
+        AppxError=source.AppxError;
+        sharedSteamIds=source.sharedSteamIds;
+        this.display=display;
+        SizeScope=scope;
+    }
     public int Errors { get; }
     public string? AppxError { get; }
     internal RemovalItem[] All { get; }
@@ -64,6 +84,18 @@ internal sealed class RemovalCatalog
     }
 
     private static bool Equal(string a,string b) => string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+    // Compare accepted command forms using the same grammar as the interactive
+    // uninstaller. A quiet registration can veto a match, never supply a launch target.
+    private static bool SameCommand(RemovalItem item,string candidate)
+    {
+        if (item.Command.Length==0 || candidate.Length==0) return false;
+        if (Equal(item.Command,candidate)) return true;
+        if (item.Path.Length==0 || !candidate.Contains(item.Path,StringComparison.OrdinalIgnoreCase)) return false;
+        return RemovalExecutable.Parse(item.Command,item.Path) is { } expected &&
+            RemovalExecutable.Parse(candidate,item.Path) is { } claimed &&
+            Equal(expected.File,claimed.File) && Equal(expected.Switch,claimed.Switch);
+    }
+
     private static bool Conflicts(RemovalItem item,RemovalItem other)
     {
         if (Equal(item.Id,other.Id)) return true;
@@ -71,7 +103,7 @@ internal sealed class RemovalCatalog
         if (item.Type=="MSI" && Guid.TryParse(item.Registration?.Key,out var code))
             return Guid.TryParse(other.Registration?.Key,out var otherCode) && code==otherCode;
         return item.Type=="EXE" && other.Registration!=null &&
-            (Equal(item.Command,other.Command) && item.Command.Length>0 ||
+            (SameCommand(item,other.Command) || SameCommand(item,other.QuietCommand) ||
              item.Path.Length>0 && Equal(item.Path,other.Path));
     }
 
@@ -102,7 +134,8 @@ internal sealed class RemovalCatalog
             1=>rows.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray(),
             2=>rows.OrderBy(x=>x.Publisher,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Name).ToArray(),
             3=>rows.OrderByDescending(x=>x.Registration?.Installed,StringComparer.Ordinal).ToArray(),
-            _=>rows.ToArray()
+            _=>display==null ? rows.ToArray() : rows.OrderByDescending(x=>Display(x).SizeBytes)
+                .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray()
         };
     }
 }
@@ -117,8 +150,10 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
     internal Action<ProcessStartInfo,CancellationToken>? SendSteam { get; init; }
     internal Func<CancellationToken,RemovalCatalog>? ReadSteam { get; init; }
     internal TimeProvider Clock { get; init; }=TimeProvider.System;
+    internal Func<bool?> InstallerBusy { get; init; }=static ()=>false;
+    internal Action<string>? InstallerProgress { get; init; }
     internal static RemovalFlow Windows() => new(RemovalWindows.Read,RemovalWindows.Product,RemovalWindows.RunAsync)
-        {Pending=Session,SendSteam=RemovalSteam.Send,ReadSteam=RemovalWindows.ReadSteam};
+        {Pending=Session,SendSteam=RemovalSteam.Send,ReadSteam=RemovalWindows.ReadSteam,InstallerBusy=InstallerGate.WindowsBusy};
 
     private bool Missing(RemovalCatalog after,RemovalItem item) => after.Absent(item) &&
         (item.Type!="MSI" || Product(item)==AppPresence.Missing);
@@ -130,12 +165,23 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
         bool sent=false;
         try
         {
-            if (!original.Current(item)) return new(false,"清單不符或來源不唯一");
+            const string alreadySent="先前已送出，請先至 Windows 核對。本次工作階段不重送。";
+            if (!original.Current(item)) return new(false,"清單不符或來源不唯一，未送出");
+            Guid id=default;
+            if (item.Type=="MSI")
+            {
+                if (item.Registration is not {Hive:RegistryHive.LocalMachine,WindowsInstaller:true} reg ||
+                    !Guid.TryParseExact(reg.Key,"B",out id) || id==Guid.Empty)
+                    return new(false,"無法確認 MSI 身分，未送出。請使用 Windows 設定。");
+                if (Pending.ContainsKey(item.Key)) return new(false,alreadySent);
+                var blocked=await InstallerGate.WaitAsync(InstallerBusy,Clock,InstallerProgress,token).ConfigureAwait(false);
+                if (blocked!=null) return new(false,blocked);
+                token.ThrowIfCancellationRequested();
+            }
             var current=Read(item.Type=="AppX" || original.AppxError==null && RemovalFolder.Allowed(item),token);
-            if (!current.Current(item)) return new(false,"安裝資訊已變更，請重新掃描");
+            if (!current.Current(item)) return new(false,"安裝資訊已變更，未送出。請重新掃描。");
             ProcessStartInfo start;
-            if (item is {Type:"MSI",Registration:{Hive:RegistryHive.LocalMachine,WindowsInstaller:true} reg} &&
-                Guid.TryParseExact(reg.Key,"B",out var id) && id!=Guid.Empty && Product(item)==AppPresence.Present)
+            if (item.Type=="MSI" && Product(item)==AppPresence.Present)
             {
                 start=new(Path.Combine(Environment.SystemDirectory,"msiexec.exe")) {UseShellExecute=false};
                 start.ArgumentList.Add("/x");
@@ -154,7 +200,7 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
             }
             else if (item is {Type:"AppX",Registration:null} && RemovalPackages.Valid(item))
                 start=RemovalPackages.Remove(item);
-            else return new(false,"無法確認解除安裝身分，請使用 Windows 設定");
+            else return new(false,"無法確認解除安裝身分，未送出。請使用 Windows 設定。");
 
             var folder=RemovalFolder.Capture(original,current,item);
             token.ThrowIfCancellationRequested();
@@ -165,8 +211,18 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
             {
                 if (file!=null && !item.Uninstaller!.Matches(file))
                     return new(false,"原廠解除程式已變更，未送出");
+                if (item.Type=="MSI")
+                {
+                    bool? busy=InstallerGate.Probe(InstallerBusy);
+                    if (busy!=false) return new(false,busy==true ? InstallerGate.Busy : InstallerGate.Unknown);
+                }
                 token.ThrowIfCancellationRequested();
-                if(!Pending.TryAdd(item.Key,0)) return new(false,"先前已送出，請先至 Windows 核對。本次工作階段不重送。");
+                if (!Pending.TryAdd(item.Key,0)) return new(false,alreadySent);
+                if (token.IsCancellationRequested)
+                {
+                    Pending.TryRemove(item.Key,out _);
+                    return new(false,"已停止，未送出");
+                }
                 sent=true;
                 if (item.Type=="Steam") SendSteam!(start,token);
                 else running=Launch(start,token);
@@ -178,6 +234,8 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
                 return result;
             }
             int exit=await running!.WaitAsync(TimeSpan.FromMinutes(30),token).ConfigureAwait(false);
+            if (item.Type=="MSI" && exit==1618)
+                return new(false,"已送出，但 Windows Installer 忙碌（1618）。已停止批次，請至 Windows 核對。本次工作階段不重送。");
             if(exit==1602) Pending.TryRemove(item.Key,out _);
             if (exit!=0) return new(false,exit==1602 ? "已取消解除安裝" :
                 $"結束碼 {exit}，未確認完成，請檢查 Windows 設定");
@@ -209,8 +267,8 @@ internal sealed record RemovalFlow(Func<bool,CancellationToken,RemovalCatalog> R
 
 internal static class RemovalService
 {
-    internal static Task<RemovalCatalog> ListAsync(CancellationToken token) =>
-        Task.Run(()=>RemovalWindows.Read(true,token),token);
+    internal static Task<RemovalCatalog> ListAsync(CancellationToken token,Exclusions? excluded=null) =>
+        Task.Run(()=>InstallationSizes.Apply(RemovalWindows.Read(true,token),excluded,token),token);
 
     internal static async Task<bool> RemoveGuestMsiAsync(string code,string version,bool confirmed,
         Func<ProcessStartInfo,Task> run,CancellationToken token)

@@ -9,6 +9,8 @@
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <Button Name="Settings" Content="開啟 Windows 設定" DockPanel.Dock="Right" Style="{StaticResource Outline}"
                     ToolTip="前往已安裝的應用程式，不會自動解除安裝。" Click="OpenSettings"/>
+            <Button Name="ExportApps" ToolTipService.ShowOnDisabled="True" Content="匯出完整清單" DockPanel.Dock="Right" IsEnabled="False" Click="ExportAppsClick"
+                    Margin="0,0,8,0" Style="{StaticResource Outline}" ToolTip="讀取完成後可匯出 JSON。"/>
             <TextBlock Name="TitleText" FontSize="24" FontWeight="Bold" Text="批次解除安裝"/>
         </DockPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
@@ -27,13 +29,15 @@
         </StackPanel>
         <Grid>
         <DockPanel Name="CatalogPane">
+            <TextBlock Name="ListTime" DockPanel.Dock="Top" Margin="0,0,0,8" TextWrapping="Wrap"
+                       Foreground="{StaticResource Muted}" Visibility="Collapsed"/>
             <Border Style="{StaticResource Card}" DockPanel.Dock="Top" Padding="12,10" Margin="0,0,0,12">
                 <DockPanel>
                     <Button Content="清除全部勾選" Click="Clear" DockPanel.Dock="Right"/>
                     <Button Content="勾選本頁可移除項目" Click="PickVisible" DockPanel.Dock="Right" Margin="8,0,0,0"/>
                     <ComboBox Name="Sort" Width="160" DockPanel.Dock="Right" VerticalContentAlignment="Center"
                               Padding="10,5" SelectedIndex="0" AutomationProperties.Name="排序方式">
-                        <ComboBoxItem Content="估計大小 · 大到小"/>
+                        <ComboBoxItem Content="容量 · 大到小"/>
                         <ComboBoxItem Content="應用程式名稱"/>
                         <ComboBoxItem Content="發行者"/>
                         <ComboBoxItem Content="安裝日期 · 新到舊"/>
@@ -44,7 +48,7 @@
                 </DockPanel>
             </Border>
             <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0,10,0,0" Padding="13,9">
-                <TextBox Name="Details" Height="74" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                <TextBox Name="Details" Height="112" IsReadOnly="True" BorderThickness="0" Background="Transparent"
                          VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" FontSize="13" Foreground="#40516B"
                          AutomationProperties.Name="選取程式的來源、解除安裝方式與限制"/>
             </Border>
@@ -61,7 +65,7 @@
                                     <ColumnDefinition Width="105"/>
                                 </Grid.ColumnDefinitions>
                                 <CheckBox IsChecked="{Binding Picked,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
-                                          IsEnabled="{Binding Item.CanSelect}" VerticalAlignment="Center" Click="Toggle"
+                                          IsEnabled="{Binding CanSelect}" VerticalAlignment="Center" Click="Toggle"
                                           AutomationProperties.Name="{Binding Item.Name}" Padding="6"/>
                                 <StackPanel Grid.Column="1" Margin="0,0,12,0">
                                     <TextBlock Text="{Binding Item.Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -69,7 +73,10 @@
                                 </StackPanel>
                                 <TextBlock Grid.Column="2" Text="{Binding Item.Publisher}" TextTrimming="CharacterEllipsis" Margin="0,0,16,0"/>
                                 <TextBlock Grid.Column="3" Text="{Binding Item.Type}" Foreground="{StaticResource Muted}"/>
-                                <TextBlock Grid.Column="4" Text="{Binding Item.Size}" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                <StackPanel Grid.Column="4" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding Size}" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Origin}" HorizontalAlignment="Right" Style="{StaticResource Caption}"/>
+                                </StackPanel>
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -103,7 +110,7 @@
                         <DataTemplate>
                             <StackPanel Margin="12,10">
                                 <TextBlock Text="{Binding State}" Foreground="{StaticResource Blue}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <TextBlock Text="{Binding PreviewDescription}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>

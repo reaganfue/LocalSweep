@@ -70,6 +70,19 @@ public sealed partial class Scanner
             return false;
         if (ProtectedPaths.Contains(file.FullName,rule)) return false;
         if (rule.DeepRoots!=null) return DeepRules.NameMatches(file,rule);
+        // pip's HTTP cache is sharded. Never treat a document or script placed
+        // beside the cached responses as a disposable HTTP payload.
+        if (rule.Id=="pip.http-v2")
+        {
+            var parts=Path.GetRelativePath(rule.Root,file.FullName).Split('\\');
+            // pip uses the first five characters of a SHA-224 key as
+            // separate directories, with an optional .body suffix.
+            string key=file.Name.EndsWith(".body",StringComparison.Ordinal) ? file.Name[..^5] : file.Name;
+            if (parts.Length!=6 || key.Length!=56 || !key.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+            for (int i=0;i<5;i++)
+                if (parts[i].Length!=1 || parts[i][0]!=key[i]) return false;
+            return true;
+        }
         if (rule.Id is "user.temp" or "windows.temp" && file.Name.StartsWith("MSI",StringComparison.OrdinalIgnoreCase)
             && file.Extension.Equals(".log",StringComparison.OrdinalIgnoreCase)) return false;
         return true;

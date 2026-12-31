@@ -17,6 +17,8 @@ internal sealed class FileInventory
     private sealed class Folder(string path)
     {
         internal string Path { get; }=path;
+        internal IndexedFile? Stamp { get; set; }
+        internal int PreviewIndex { get; set; }=-1;
         internal string Status { get; set; }="complete";
         internal long Bytes { get; set; }
         internal List<Folder> Children { get; }=[];
@@ -32,11 +34,12 @@ internal sealed class FileInventory
     internal int Skipped { get; private set; }
 
     internal static Task<FileInventory> ScanAsync(string root,IProgress<string>? progress,CancellationToken token) =>
-        ScanAsync(root,progress,token,folder=>folder.EnumerateFileSystemInfos());
+        ScanAsync(root,progress,token,null);
 
     internal static Task<FileInventory> ScanAsync(string root,IProgress<string>? progress,CancellationToken token,
-        Func<DirectoryInfo,IEnumerable<FileSystemInfo>> readDirectory) =>
-        Task.Run(()=>new FileInventory(Scanner.LocalDirectory(root),progress,token,readDirectory),token);
+        Func<DirectoryInfo,IEnumerable<FileSystemInfo>>? readDirectory,DirectoryPreview? preview=null) =>
+        Task.Run(()=>new FileInventory(Scanner.LocalDirectory(root),progress,token,
+            readDirectory ?? (folder=>folder.EnumerateFileSystemInfos()),preview),token);
 
     internal static bool AllowedFolder(string path)
     {
@@ -56,7 +59,7 @@ internal sealed class FileInventory
         e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
     private FileInventory(string root,IProgress<string>? progress,CancellationToken token,
-        Func<DirectoryInfo,IEnumerable<FileSystemInfo>> readDirectory)
+        Func<DirectoryInfo,IEnumerable<FileSystemInfo>> readDirectory,DirectoryPreview? preview)
     {
         Root=root;
         var pending=new List<Folder>{new(root)};
@@ -68,14 +71,29 @@ internal sealed class FileInventory
         {
             token.ThrowIfCancellationRequested();
             var folder=pending[index];
+            bool top=index!=0 && folder.PreviewIndex<0;
+            void MarkIncomplete(string status,bool failed=false)
+            {
+                if(failed) Errors++;
+                else Skipped++;
+                folder.Status=status;
+                // MoveNext may block. Publish every known issue before asking for the next entry.
+                preview?.Coverage(folder.PreviewIndex,top,status,Skipped,Errors);
+            }
             try
             {
                 if (!AllowedFolder(folder.Path))
                 {
-                    Skipped++;
-                    folder.Status="unavailable";
+                    MarkIncomplete("unavailable");
                     continue;
                 }
+                // Failure to establish an identity prevents actions, but need not prevent a size report.
+                if(index!=0)
+                {
+                    try { folder.Stamp=FileIdentity.InspectDirectory(folder.Path); }
+                    catch(Exception ex) when(ReadFailure(ex)) { folder.Stamp=null; }
+                }
+                if(top && preview!=null) folder.PreviewIndex=preview.AddFolder(folder.Path);
                 foreach (var entry in readDirectory(new DirectoryInfo(folder.Path)))
                 {
                     token.ThrowIfCancellationRequested();
@@ -87,13 +105,10 @@ internal sealed class FileInventory
                     try
                     {
                         if ((entry.Attributes & Skip)!=0 || ProtectedPaths.NoRead(entry.FullName))
-                        {
-                            Skipped++;
-                            folder.Status="partial";
-                        }
+                            MarkIncomplete("partial");
                         else if (entry is DirectoryInfo)
                         {
-                            var child=new Folder(entry.FullName);
+                            var child=new Folder(entry.FullName){PreviewIndex=folder.PreviewIndex};
                             folders.Add(child.Path,child);
                             folder.Children.Add(child);
                             pending.Add(child);
@@ -103,24 +118,19 @@ internal sealed class FileInventory
                             folder.Files.Add(file);
                             all.Add(file);
                             folder.Bytes=checked(folder.Bytes+file.Size);
+                            preview?.AddFile(folder.PreviewIndex,file.Path,file.Size);
                         }
-                        else
-                        {
-                            Skipped++;
-                            folder.Status="partial";
-                        }
+                        else MarkIncomplete("partial");
                     }
                     catch (Exception e) when (ReadFailure(e))
                     {
-                        Errors++;
-                        folder.Status="partial";
+                        MarkIncomplete("partial",failed:true);
                     }
                 }
             }
             catch (Exception e) when (ReadFailure(e))
             {
-                Errors++;
-                folder.Status=folder.Files.Count==0 && folder.Children.Count==0 ? "unavailable" : "partial";
+                MarkIncomplete(folder.Files.Count==0 && folder.Children.Count==0 ? "unavailable" : "partial",failed:true);
             }
         }
 
@@ -140,12 +150,32 @@ internal sealed class FileInventory
         token.ThrowIfCancellationRequested();
     }
 
-    internal Usage[] Children(string path)
+    internal Usage[] Children(string path)=>ChildEntries(path)
+        .OrderByDescending(row=>row.Size).ThenBy(row=>row.Path,StringComparer.OrdinalIgnoreCase).ToArray();
+
+    internal IEnumerable<Usage> ChildEntries(string path)=>MapRows(path).Select(row=>row.Item);
+
+    internal IEnumerable<(Usage Item,IndexedFile? Source)> MapRows(string path)
     {
         if (!folders.TryGetValue(Path.TrimEndingDirectorySeparator(path),out var folder)) return [];
-        return folder.Children.Select(c=>new Usage(c.Path,c.Bytes,true,c.Status,folder.Bytes))
-            .Concat(folder.Files.Select(f=>new Usage(f.Path,f.Size,false,"complete",folder.Bytes)))
-            .OrderByDescending(row=>row.Size).ThenBy(row=>row.Path,StringComparer.OrdinalIgnoreCase).ToArray();
+        return folder.Children.Select(c=>(new Usage(c.Path,c.Bytes,true,c.Status,folder.Bytes),
+                c.Status=="complete" ? c.Stamp : null))
+            .Concat(folder.Files.Select(f=>(new Usage(f.Path,f.Size,false,"complete",folder.Bytes),(IndexedFile?)f)));
+    }
+
+    internal bool OwnsFolder(IndexedFile item)=>folders.TryGetValue(item.Path,out var folder) &&
+        folder.Status=="complete" && ReferenceEquals(folder.Stamp,item);
+
+    internal IEnumerable<IndexedFile> Subtree(string path)
+    {
+        var pending=new Stack<Folder>();
+        pending.Push(folders[path]);
+        while(pending.TryPop(out var folder))
+        {
+            yield return folder.Stamp ?? throw new IOException("無法確認子資料夾的身分。");
+            foreach(var file in folder.Files) yield return file;
+            foreach(var child in folder.Children) pending.Push(child);
+        }
     }
 
     internal IndexedFile[] Large(long minBytes,string query,CancellationToken token=default) =>

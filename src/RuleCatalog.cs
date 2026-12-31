@@ -5,11 +5,16 @@ namespace LocalSweep;
 // The production adapter always supplies Windows' known folders. Tests use private roots.
 internal sealed record RuleRoots(string Local,string Roaming,string Profile,string Windows,string ProgramData)
 {
+    internal string? UserTemp {get;init;}
+    internal Func<string,string?> GoEnvironment {get;init;}=_=>null;
     internal Func<string?> DownloadsPath { get; init; } = ()=>Path.Combine(Profile,"Downloads");
     public static RuleRoots Current => new(
         Folder(Environment.SpecialFolder.LocalApplicationData),Folder(Environment.SpecialFolder.ApplicationData),
         Folder(Environment.SpecialFolder.UserProfile),Folder(Environment.SpecialFolder.Windows),
-        Folder(Environment.SpecialFolder.CommonApplicationData)) { DownloadsPath=DeepRules.Downloads };
+        Folder(Environment.SpecialFolder.CommonApplicationData)) {
+            DownloadsPath=DeepRules.Downloads,UserTemp=Environment.GetEnvironmentVariable("TEMP"),
+            GoEnvironment=Environment.GetEnvironmentVariable
+        };
 
     private static string Folder(Environment.SpecialFolder folder) =>
         Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
@@ -178,7 +183,7 @@ internal static class RuleCatalog
         return result.ToArray();
     }
 
-    private static bool ChromiumProfile(string name)
+    internal static bool ChromiumProfile(string name)
     {
         const string prefix="Profile ";
         return name.Equals("Default",StringComparison.OrdinalIgnoreCase) ||

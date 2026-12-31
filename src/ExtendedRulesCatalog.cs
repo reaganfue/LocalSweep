@@ -14,7 +14,8 @@ internal static partial class ExtendedRules
     private static readonly string[] Dawn=[..Chromium,"DawnGraphiteCache","DawnWebGPUCache"];
     private static readonly string[] Shader=["ShaderCache","GrShaderCache","GraphiteDawnCache"];
 
-    private static Rule[] Catalog(RuleRoots roots,bool system,bool media,CancellationToken token,ExtendedOptions options)
+    private static Rule[] Catalog(RuleRoots roots,bool system,bool media,CancellationToken token,ExtendedOptions options,
+        string? systemPath=null)
     {
         string local=roots.Local, roaming=roots.Roaming, profile=roots.Profile, data=roots.ProgramData;
         string Win(string path)=>Path.Combine(roots.Windows,path);
@@ -23,6 +24,13 @@ internal static partial class ExtendedRules
         string P(string path)=>Path.Combine(profile,path);
         string D(string path)=>Path.Combine(data,path);
         var rules=new List<Rule>();
+        // A helper only constructs the built-in system rules. Do not discover
+        // user profiles or enumerate other applications under elevation.
+        if (systemPath!=null)
+        {
+            AddSystem();
+            return rules.Where(r=>Scanner.Within(systemPath,r.Root)).ToArray();
+        }
         foreach (var drive in new[]{local,roaming,profile,data,roots.Windows}
             .Where(Path.IsPathFullyQualified).Select(path=>Path.GetPathRoot(path)!).Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -37,7 +45,7 @@ internal static partial class ExtendedRules
         {
             token.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root)) return;
-            rules.Add(new(root,label,held ? Shared : reason,extensions)
+            rules.Add(new(root,label,held && reason==CacheReason ? Shared : reason,extensions)
             {
                 Id=id ?? "extra."+label,Group=group,Owners=owner,LockPath=marker,MinDays=days,TopOnly=top,
                 Prefix=prefix,Access=held ? RuleAccess.AnalyzeOnly : RuleAccess.Confirm,Impact=Impact.Confirm
@@ -71,18 +79,19 @@ internal static partial class ExtendedRules
         Reports(local,"使用者");
         Add(roaming,"使用者","使用者記錄",extensions:[".log"],top:true,reason:LogReason);
         Add(L("Temp"),"使用者","安裝記錄","msiexec",[".log"],prefix:"MSI",reason:LogReason,days:30);
-        Add(L("SquirrelTemp"),"使用者","Squirrel 安裝暫存",held:true);
+        Add(L("SquirrelTemp"),"使用者","Squirrel 安裝暫存",held:true,reason:"Squirrel 可能仍需安裝或修復檔案。請在原程式完成更新。");
         if (options.Electron)
         {
             foreach (var updater in Subfolders(local,"*-updater"))
             {
                 string app=Path.GetFileName(updater)[..^8];
                 if (app.Length==0) continue;
-                if (File.Exists(Path.Combine(updater,"installer.exe")))
+                string pending=Path.Combine(updater,"pending");
+                if (Folder(pending))
+                    Add(updater,"使用者","Electron 等待更新",held:true,reason:"有待處理的更新。請先在原程式完成更新，再重新掃描。");
+                else if (!ProtectedPaths.NoRead(pending) && FileIdentity.Read(Path.Combine(updater,"installer.exe"))!=null)
                     Add(updater,"使用者","Electron 已下載安裝檔",app+"|electron|Update",[".exe"],top:true,
                         reason:"只回收已安裝版本的更新快取。下次更新可能須下載完整安裝檔。",id:"extra.electron",days:30);
-                else if (Folder(Path.Combine(updater,"pending")))
-                    Add(updater,"使用者","Electron 等待更新",held:true);
             }
         }
         if (options.AI)
@@ -116,8 +125,16 @@ internal static partial class ExtendedRules
             foreach (var dir in Subfolders(root))
             {
                 string user=Path.GetFileName(dir);
-                if (!user.Equals("Default",Ignore) && !(user.StartsWith("Profile ",Ignore) &&
-                    user.Length>8 && user.AsSpan(8).IndexOfAnyExceptInRange('0','9')<0)) continue;
+                if (!RuleCatalog.ChromiumProfile(user))
+                {
+                    // A cache leaf alone cannot authenticate a custom profile.
+                    // Never inspect preferences, cookies or the cache contents.
+                    if(!options.Overlaps(dir) && !Shader.Contains(user,StringComparer.OrdinalIgnoreCase) &&
+                        Folder(Path.Combine(dir,@"Cache\Cache_Data")))
+                        Add(dir,Browser,name+" 其他設定檔",held:true,
+                            reason:"非標準設定檔，無法核對快取範圍。請在瀏覽器內清除快取。");
+                    continue;
+                }
                 Leaves(dir,Browser,name,owner,stable ? Chromium : Dawn,marker);
             }
             if (name is not ("Brave-Browser" or "Vivaldi"))
@@ -158,7 +175,7 @@ internal static partial class ExtendedRules
         Logs(R(@"Kingsoft\office6\log"),"WPS 記錄","wps|et|wpp");
         const string office="WINWORD|EXCEL|POWERPNT|OUTLOOK";
         Add(L(@"Microsoft\Office\16.0\Wef"),Apps,"Office 增益集",office);
-        Add(L(@"Microsoft\Outlook\Offline Address Books"),Apps,"Outlook 離線通訊錄",held:true);
+        Add(L(@"Microsoft\Outlook\Offline Address Books"),Apps,"Outlook 離線通訊錄",held:true,reason:"離線時仍需使用通訊錄。請在 Outlook 管理下載內容。");
         foreach (var name in new[]{"Templates","Word","Excel","PowerPoint"})
             Add(R(@"Microsoft\"+name),Apps,"Office 暫存",office,[".tmp"],top:true,reason:LogReason);
         Logs(L(@"Microsoft\OneDrive\setup\logs"),"OneDrive 記錄","OneDrive|OneDriveSetup");
@@ -201,7 +218,8 @@ internal static partial class ExtendedRules
             Leaves(dir,Dev,"JetBrains","idea64|idea|pycharm64|webstorm64|rider64|clion64|goland64|phpstorm64|"+
                 "rubymine64|datagrip64|dataspell64|rustrover64|mps64|gateway64|jetbrains_client64|studio64",["caches","index"]);
         // Package managers, offline stores and executable releases can be shared
-        // across projects. Never invoke their cleanup commands or remove a subset.
+        // across projects. Keep these roots held. Only separately verified files
+        // can be offered by the explicit developer cache option.
         foreach (var path in new[]{P(@".nuget\packages"),P(@"go\pkg\mod\cache"),L("go-build"),L(@"uv\cache"),
             L(@"mise\cache"),R(@"terraform.d\plugin-cache"),R("GitHub CLI"),P(@".local\share\claude\versions"),
             P(@".codex\packages\standalone"),L("cursor-agent"),L(@"copilot\pkg\win32-x64"),L(@"copilot\pkg\win32-arm64")})
@@ -244,11 +262,21 @@ internal static partial class ExtendedRules
             Recordings(P(@"Documents\Call of Duty\players\theatre"),"cod",[".demo",".replay"]);
             Recordings(P(@"Saved Games\Respawn\Apex\assets\temp"),"r5apex",[".tmp"]);
         }
-        if (system)
+        void AddSystem()
         {
             Reports(data,SystemCategory);
-            foreach (var dir in Subfolders(D(@"GOG.com\Galaxy\webcache")))
-                Leaves(dir,SystemCategory,"GOG Galaxy","GalaxyClient",[..Chromium,"DawnCache"]);
+            string web=D(@"GOG.com\Galaxy\webcache");
+            if(systemPath==null)
+            {
+                foreach (var dir in Subfolders(web))
+                    Leaves(dir,SystemCategory,"GOG Galaxy","GalaxyClient",[..Chromium,"DawnCache"]);
+            }
+            else if(Scanner.Within(systemPath,web) && systemPath.Length>web.Length && Folder(web))
+            {
+                string dir=Path.Combine(web,Path.GetRelativePath(web,systemPath).Split('\\')[0]);
+                if(!ProtectedPaths.Contains(dir,new(web,"","")) && Folder(dir))
+                    Leaves(dir,SystemCategory,"GOG Galaxy","GalaxyClient",[..Chromium,"DawnCache"]);
+            }
             Logs(D(@"GOG.com\Galaxy\logs"),"GOG Galaxy 記錄","GalaxyClient",SystemCategory);
             // LocalSweep's opt-in system extension is deliberately narrower than
             // recursively considering Windows or the servicing logs as disposable.
@@ -259,8 +287,9 @@ internal static partial class ExtendedRules
                 [".log",".cab"],top:true,prefix:"CbsPersist_",reason:LogReason,days:30);
             Add(Win(@"SoftwareDistribution\Download"),SystemCategory,"Windows Update 下載",held:true);
             if (Path.GetDirectoryName(roots.Windows) is { Length:>0 } drive)
-                Add(Path.Combine(drive,@"NVIDIA\DisplayDriver"),SystemCategory,"NVIDIA 驅動程式安裝封存",held:true);
+                Add(Path.Combine(drive,@"NVIDIA\DisplayDriver"),SystemCategory,"NVIDIA 驅動程式安裝封存",held:true,reason:"可能需要這份驅動程式安裝檔來修復或回復版本，請確認安裝狀態。");
         }
+        if (system) AddSystem();
         return rules.ToArray();
     }
 }

@@ -8,10 +8,25 @@ using System.Diagnostics;
 namespace LocalSweep;
 
 internal sealed record Invocation(string Command,bool Gui,string? Path,string? Output,bool System,bool Media,bool Debug,
-    bool Shaders,bool Watch,TimeSpan Interval,double Threshold,TimeSpan Window,bool Alerts,int Limit);
+    bool Shaders,bool Watch,TimeSpan Interval,double Threshold,TimeSpan Window,bool Alerts,int Limit)
+{
+    internal bool Diagnose {get;init;}
+}
 internal static class CommandRouter
 {
-    internal const string Usage="LocalSweep.exe clean|purge [path]|installer|uninstall|analyze [path]|optimize|status|history|update|remove [--dry-run] [--json] [--debug] [--out new.json] | [--gui]  ·  clean --system --game-media --gpu-shaders  ·  clean --whitelist  ·  purge --paths  ·  uninstall --list --rescan  ·  history --limit 20  ·  status --watch --interval 2s [--proc-cpu-threshold 100 --proc-cpu-window 5m --proc-cpu-alerts=false]  ·  --version";
+    internal const int DefaultHistoryLimit=20;
+    internal static bool TryHistoryLimit(string text,out int count) =>
+        int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out count) && count is >=1 and <=200;
+
+    internal static object Envelope(string command,object result,object? diagnostics=null,string? coverage=null) =>
+        string.IsNullOrEmpty(coverage) ? new {command,readOnly=true,result,diagnostics} :
+            new {command,readOnly=true,result,diagnostics,coverage};
+    internal static object UpdateReport(UpgradeOffer? available) =>
+        new {installed=UpgradeClient.Current,available};
+    internal static object RemovalInstructions() => new {product=UpgradeClient.Product,version=UpgradeClient.Current,
+        action="移除安裝版請使用 remove --gui，僅交給 Windows。"};
+
+    internal const string Usage="LocalSweep.exe clean|purge [path]|installer|uninstall|analyze [path]|optimize|status|history|update|remove [--dry-run] [--json] [--debug] [--out new.json] | [--gui]  ·  clean --system --game-media --gpu-shaders  ·  clean --whitelist  ·  purge --paths  ·  uninstall --list --rescan  ·  optimize --diagnose  ·  history --limit 20  ·  status --watch --interval 2s [--proc-cpu-threshold 100 --proc-cpu-window 5m --proc-cpu-alerts=false]  ·  --version";
     [DllImport("kernel32.dll")] private static extern bool AttachConsole(uint id);
     [DllImport("kernel32.dll")] private static extern nint GetStdHandle(int handle);
     [DllImport("kernel32.dll")] private static extern uint GetFileType(nint handle);
@@ -38,7 +53,7 @@ internal static class CommandRouter
         var interval=TimeSpan.FromSeconds(1);
         var window=TimeSpan.FromMinutes(5);
         double threshold=100;
-        int limit=20;
+        int limit=DefaultHistoryLimit;
         bool gui=false, readOnly=false, system=false,media=false,debug=false;
         var seen=new HashSet<string>();
         for(int i=1;i<args.Length;i++)
@@ -56,6 +71,7 @@ internal static class CommandRouter
             if (!seen.Add(value)) throw new ArgumentException("參數重複。");
             switch(value)
             {
+                case "--diagnose" when command=="optimize": readOnly=true;break;
                 case "--dry-run": case "--json": readOnly=true; break;
                 case "--rescan" or "--list" when command=="uninstall": readOnly=true;break;
                 case "--watch" when command=="status": watch=true;readOnly=true;break;
@@ -66,7 +82,7 @@ internal static class CommandRouter
                     alerts=inline switch {null or "true"=>true,"false"=>false,_=>throw new ArgumentException(Usage)};
                     break;
                 case "--limit" when command=="history":
-                    if(!int.TryParse(Next(),NumberStyles.None,CultureInfo.InvariantCulture,out limit) || limit is <1 or >200)
+                    if(!TryHistoryLimit(Next(),out limit))
                         throw new ArgumentException("紀錄筆數應為 1 至 200。");
                     readOnly=true;break;
                 case "--debug": debug=true;break;
@@ -88,10 +104,13 @@ internal static class CommandRouter
             throw new ArgumentException(Usage);
         if ((gui && (readOnly || system || media || shaders || debug || command.StartsWith('-'))) ||
             (path!=null && command=="paths")) throw new ArgumentException("不可混用 GUI 及唯讀報告參數。");
-        return new(command,gui,path,output,system,media,debug,shaders,watch,interval,threshold,window,alerts,limit);
+        return new(command,gui,path,output,system,media,debug,shaders,watch,interval,threshold,window,alerts,limit)
+            {Diagnose=seen.Contains("--diagnose")};
     }
 
-    internal static async Task<object> Report(Invocation request,LocalArchive store,CancellationToken token)
+    internal static async Task<object> Report(Invocation request,LocalArchive store,CancellationToken token,
+        Func<string[]>? defaultProjects=null,Func<string,CancellationToken,Task<MaintenanceResult>>? diagnosticRead=null,
+        Action<string>? reportCoverage=null)
     {
         if(request.Gui) throw new InvalidOperationException("請由視窗啟動。");
         var cmd=request.Command;
@@ -99,10 +118,15 @@ internal static class CommandRouter
         if(cmd=="--version") return new{version=UpgradeClient.Current.ToString()};
         if(cmd=="status") return await StatusSampler.SnapshotAsync(token);
         if(cmd=="history") return store.History().Take(request.Limit).ToArray();
-        if(cmd=="uninstall") return await RemovalService.ListAsync(token);
+        if(cmd=="uninstall")
+        {
+            var rules=store.Warning==null ? Exclusions.Parse(store.Options.Exclusions,allowPatterns:true) : null;
+            return await RemovalService.ListAsync(token,rules);
+        }
+        if(cmd=="optimize" && request.Diagnose) return await MaintenanceDiagnosis.RunAsync(token,diagnosticRead);
         if(cmd=="optimize") return MaintenanceService.Preview();
-        if(cmd=="update") return new {installed=UpgradeClient.Current, available=await UpgradeClient.CheckAsync(token)};
-        if(cmd=="remove") return new {product=UpgradeClient.Product,version=UpgradeClient.Current, action="移除安裝版請使用 remove --gui，僅交給 Windows。"};
+        if(cmd=="update") return UpdateReport(await UpgradeClient.CheckAsync(token));
+        if(cmd=="remove") return RemovalInstructions();
         if(cmd=="analyze")
         {
             if(request.Path==null) return Volume.Read().ToArray();
@@ -110,12 +134,18 @@ internal static class CommandRouter
             return result.Disk ?? throw new IOException(result.DiskError ?? "磁碟分析失敗。");
         }
         if(store.Warning!=null) throw new InvalidDataException(store.Warning);
-        var excluded=new Exclusions();
-        foreach(var item in store.Options.Exclusions) excluded.Add(item);
+        var excluded=Exclusions.Parse(store.Options.Exclusions,allowPatterns:true);
         int mode=cmd=="purge"?1:cmd=="installer"?2:0;
         string[] roots=mode!=1 ? [""] : request.Path!=null ? [request.Path] : store.Options.Projects;
-        if(roots.Length==0) roots=ExtendedSearch.DefaultProjects();
-        return ExtendedSearch.Filter(roots.SelectMany(root=>ExtendedSearch.Find(mode,root,request.System,request.Media,token,request.Shaders)),excluded)
+        if(roots.Length==0) roots=(defaultProjects ?? ExtendedSearch.DefaultProjects)();
+        var options=new ExtendedOptions(Shaders:request.Shaders){Excluded=excluded};
+        if(mode==1)
+        {
+            var inventory=ProjectInventory.Read(roots,options,token);
+            reportCoverage?.Invoke(inventory.Coverage);
+            return inventory.Report();
+        }
+        return ExtendedSearch.Filter(roots.SelectMany(root=>ExtendedSearch.Find(mode,root,request.System,request.Media,token,options)),excluded)
             .Select(i=>new{i.Path,i.Category,i.Reason,i.Directory,i.Hold}).ToArray();
     }
 
@@ -156,7 +186,7 @@ internal static class CommandRouter
                     {
                         var tick=Stopwatch.GetTimestamp();
                         var sample=await StatusSampler.Sample(stop.Token,watch);
-                        var row=new{command="status",readOnly=true,result=sample,diagnostics=Diagnostics()};
+                        var row=Envelope("status",sample,Diagnostics());
                         if(pipe)
                         {
                             // Console streams ignore a broken pipe. An observer must stop when its reader closes.
@@ -172,9 +202,13 @@ internal static class CommandRouter
                 finally { Console.CancelKeyPress-=Cancel; }
                 return 0;
             }
-            var report=await Task.Run(()=>Report(request,store,stop.Token),stop.Token);
-            object response=new{command=request.Command,readOnly=true,result=report,
-                diagnostics=Diagnostics()};
+            void CancelDiagnosis(object? sender,ConsoleCancelEventArgs e) { e.Cancel=true; stop.Cancel(); }
+            if(request.Diagnose) Console.CancelKeyPress+=CancelDiagnosis;
+            object report;
+            string? coverage=null;
+            try { report=await Task.Run(()=>Report(request,store,stop.Token,reportCoverage:value=>coverage=value),stop.Token); }
+            finally { if(request.Diagnose) Console.CancelKeyPress-=CancelDiagnosis; }
+            var response=Envelope(request.Command,report,Diagnostics(),coverage);
             if(request.Output!=null) LocalArchive.Export(request.Output,response);
             await Emit(response);
             return 0;

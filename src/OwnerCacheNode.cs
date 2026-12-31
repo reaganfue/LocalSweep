@@ -45,7 +45,7 @@ internal static class OwnerCacheNode
     {
         token.ThrowIfCancellationRequested();
         if(host.Elevated()) throw new InvalidDataException("套件工具限一般使用者權限。");
-        if(excluded.Matches(root) || excluded.Entries.Any(x=>Scanner.Within(x,root)))
+        if(excluded.Matches(root) || excluded.ContainsDescendant(root))
             throw new InvalidDataException("快取與排除清單重疊，已保留。");
         if(ProtectedPaths.IsSensitiveTree(root) || Scanner.LocalDirectory(root)!=root) throw Refuse();
         if(!host.Idle(root)) throw new InvalidDataException("套件工具仍在執行或無法核對程序，請先關閉使用快取的程式。");

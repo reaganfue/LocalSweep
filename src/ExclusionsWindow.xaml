@@ -18,12 +18,12 @@
             <Expander Name="Changes" Header="檢視未儲存的差異" Margin="0,0,0,8">
                 <TextBox Name="Differences" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="76" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="未儲存的排除差異"/>
             </Expander>
-            <TextBlock Text="輸入檔案或資料夾的完整路徑。資料夾會包含所有子目錄。" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            <TextBlock Text="輸入完整本機路徑。萬用字元 * 代表零個以上字元，? 代表一個 UTF-16 碼元（部分符號需用 ??），都不跨目錄。[ ] 依原字比對。符合的資料夾會連同所有內容一起排除。" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             <DockPanel Margin="0,6,0,0">
                 <Button Name="AddPath" DockPanel.Dock="Right" Content="加入排除" Click="AddClick" Style="{StaticResource Main}" Margin="10,0,0,0"/>
                 <Border Background="White" BorderThickness="1" BorderBrush="#CBD7EB" CornerRadius="8" Padding="8,5">
                     <TextBox Name="PathInput" BorderThickness="0" VerticalContentAlignment="Center" KeyDown="InputKey"
-                             AutomationProperties.Name="排除路徑" ToolTip="例如 C:\Temp\Logs"/>
+                             AutomationProperties.Name="排除路徑" ToolTip="例如 C:\Temp\Logs 或 C:\Work\*\log?.txt"/>
                 </Border>
             </DockPanel>
             <TextBlock Name="Feedback" Margin="1,7,0,12" TextWrapping="Wrap" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
