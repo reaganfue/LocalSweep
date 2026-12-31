@@ -33,19 +33,43 @@ internal sealed record RemovalExecutable(IndexedFile File,string Switch,string D
         return (file,match.Groups[3].Value);
     }
 
-    internal static RemovalExecutable? Verify(RemovalItem item)
+    internal static string SignatureRestriction(string? signer,string publisher)
     {
+        if (string.IsNullOrEmpty(signer)) return "無法驗證解除程式的可信簽章，請使用 Windows 設定。";
+        return signer.Equals(publisher,StringComparison.OrdinalIgnoreCase) ? "" :
+            "解除程式的簽章與登錄發行者不符，請使用 Windows 設定。";
+    }
+
+    internal static RemovalExecutable? Verify(RemovalItem item) => Verify(item,out _);
+
+    internal static RemovalExecutable? Verify(RemovalItem item,out string restriction)
+    {
+        restriction="無法核實解除程式的路徑或命令格式，請使用 Windows 設定。";
         try
         {
             if (item.Registration is not {WindowsInstaller:false} registration ||
-                !RemovalFolder.Allowed(item,true) || Parse(item.Command,item.Path) is not { } target) return null;
+                !RemovalFolder.Allowed(item,true)) return null;
+            if (Parse(item.Command,item.Path) is not { } target)
+            {
+                // Only diagnose a rejected argument. Never dispatch the prefix.
+                if (RemovalWindows.SafeText(item.Command))
+                {
+                    var prefix=Regex.Match(item.Command.Trim(),"""\A(?:"[^"]+"|[^\s"]+) +""",RegexOptions.NonBacktracking);
+                    if (prefix.Success && Parse(prefix.Value,item.Path)!=null)
+                        restriction="解除程式含未核准的參數，只支援互動式解除安裝，請使用 Windows 設定。";
+                }
+                return null;
+            }
             using var user=WindowsIdentity.GetCurrent();
+            restriction="請以一般權限開啟 LocalSweep，或使用 Windows 設定。";
             if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) return null;
+            restriction="無法核實解除程式的位置、檔案身分或大小，請使用 Windows 設定。";
             if (!FileInventory.AllowedFolder(item.Path) || FileIdentity.Inspect(target.File) is not { } file ||
                 file.Size is <=0 or >256L*1024*1024) return null;
             using var stream=FileIdentity.OpenIndexed(file);
-            if (Signer(file.Path) is not { Length:>0 } signer ||
-                !signer.Equals(registration.Publisher,StringComparison.OrdinalIgnoreCase)) return null;
+            restriction=SignatureRestriction(Signer(file.Path),registration.Publisher);
+            if (restriction.Length!=0) return null;
+            restriction="缺少解除程式的識別資訊或配套資料檔，請使用 Windows 設定。";
             var info=FileVersionInfo.GetVersionInfo(file.Path);
             bool inno=Regex.IsMatch(Path.GetFileName(file.Path),@"^unins\d{3}\.exe$",RegexOptions.IgnoreCase);
             if (inno && FileIdentity.Inspect(Path.ChangeExtension(file.Path,".dat"))==null) return null;
@@ -53,11 +77,13 @@ internal sealed record RemovalExecutable(IndexedFile File,string Switch,string D
                 .Any(value=>value?.Contains("uninstall",StringComparison.OrdinalIgnoreCase)==true)) return null;
             var digest=Convert.ToHexString(SHA256.HashData(stream));
             FileIdentity.VerifyIndexed(stream,file);
+            restriction="";
             return new(file,target.Switch,digest);
         }
         catch (Exception ex) when (FileInventory.ReadFailure(ex) || ex is CryptographicException or
             System.ComponentModel.Win32Exception or System.Security.SecurityException or InvalidOperationException)
         {
+            restriction="無法完整讀取或核實解除程式，請使用 Windows 設定。";
             return null;
         }
     }

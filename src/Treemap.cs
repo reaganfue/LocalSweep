@@ -7,8 +7,12 @@ namespace LocalSweep;
 
 internal static class Treemap
 {
-    internal sealed record Entry(Usage Item,Brush Color)
+    internal sealed class Entry(Usage item,Brush color)
     {
+        public Usage Item {get;}=item;
+        public Brush Color {get;}=color;
+        internal IndexedFile? Source {get;set;}
+        public bool Marked {get;set;}
         public string Info => $"{Item.Kind}  ·  {Item.Volume}";
         public string Arrow => Item is { IsDir:true, Available:true } ? "\uE76C" : "";
         public string Detail => $"{Item.Path}　{Info}　{Item.Share}";

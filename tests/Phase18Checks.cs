@@ -9,6 +9,7 @@ internal static class Phase18Checks
     internal static async Task Windows(Action<string,bool> check,Action<string,Window> save)
     {
         var sample=Directory.CreateDirectory(Path.GetFullPath(Path.Combine("artifacts","tools-"+Guid.NewGuid().ToString("N")))).FullName;
+        await GuiReportChecks.Run(sample,check,save);
         var path=Path.Combine(sample,"example.txt");
         File.WriteAllText(path,"LocalSweep");
         var explicitRoot=Path.GetPathRoot(sample)!;

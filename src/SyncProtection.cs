@@ -80,10 +80,14 @@ internal static partial class ProtectedPaths
         return CfGetSyncRootInfoByPath(path,0,out _,sizeof(long),out _)==0;
     }
 
-    internal static bool InventoryOnly(string path)
+    internal static bool VirtualDisk(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".vhd" or ".vhdx" or ".avhd" or ".avhdx" or ".vmdk" or ".vdi" or ".qcow" or ".qcow2";
+
+    internal static bool InventoryOnly(string path) => VirtualDisk(path) || ModelAsset(path);
+
+    internal static bool ModelAsset(string path)
     {
         if(Path.GetExtension(path).ToLowerInvariant() is
-            ".vhd" or ".vhdx" or ".avhd" or ".avhdx" or ".vmdk" or ".vdi" or ".qcow" or ".qcow2" or
             ".gguf" or ".safetensors" or ".onnx" or ".ckpt" or ".ggml" or ".pth" or ".pt") return true;
         var bounded=path+"\\";
         foreach(var store in ModelStores) if(bounded.Contains(store,StringComparison.OrdinalIgnoreCase)) return true;

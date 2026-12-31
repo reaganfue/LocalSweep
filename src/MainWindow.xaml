@@ -220,6 +220,8 @@
                     <Button DockPanel.Dock="Right" Click="RefreshDrives" Foreground="{StaticResource Blue}" Padding="8,4" MinHeight="28" ToolTip="更新磁碟容量">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Symbols}" Text="&#xE72C;" Margin="0,0,7,0"/><TextBlock Text="重新整理" FontSize="13"/></StackPanel>
                     </Button>
+                    <Button DockPanel.Dock="Right" Name="ExportVolumes" Click="ExportVolumesClick" Content="匯出磁碟 JSON"
+                            Padding="8,4" MinHeight="28" ToolTip="另存目前列出的所有磁碟、磁碟標籤和容量。"/>
                     <TextBlock Text="本機磁碟" Style="{StaticResource Headline}"/>
                 </DockPanel>
                 </StackPanel>
@@ -291,6 +293,8 @@
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                             <Button DockPanel.Dock="Right" Click="Navigate" Name="GoPreview" Foreground="{StaticResource Blue}" Content="查看清理預覽  →" Padding="10,6"/>
                             <Button DockPanel.Dock="Right" Click="ReviewUsage" Content="核對所選…" ToolTip="選取一筆個人檔案或目錄，再核對回收清單"/>
+                            <Button DockPanel.Dock="Right" Name="ExportAnalysis" Click="ExportAnalysisClick"
+                                    Content="匯出分析 JSON" IsEnabled="False" ToolTip="請先取得磁碟分析結果。"/>
                             <Button DockPanel.Dock="Left" Name="ByFolder" Content="本層項目" Click="ChangeView"/>
                             <Button DockPanel.Dock="Left" Name="BySize" Content="大型檔案" Click="ChangeView" Margin="5,0,0,0"/>
                             <TextBlock/>

@@ -80,9 +80,11 @@ public sealed partial class ReviewModel
         Rebuild();
     }
 
-    public string? Exclude(string path)
+    public string? Exclude(string path) => ApplyExclusion(exclusions.Add(path));
+    internal string? ExcludeRule(string input) => ApplyExclusion(exclusions.AddRule(input));
+
+    private string? ApplyExclusion(string? error)
     {
-        string? error = exclusions.Add(path);
         if (error == null) Rebuild();
         return error;
     }

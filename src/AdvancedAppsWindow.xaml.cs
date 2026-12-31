@@ -8,11 +8,20 @@ namespace LocalSweep;
 
 public partial class AdvancedAppsWindow : Window
 {
-    private sealed class Row(RemovalItem item) : INotifyPropertyChanged
+    private sealed class Row(RemovalItem item,RemovalCatalog source,bool pending) : INotifyPropertyChanged
     {
         public RemovalItem Item { get; }=item;
-        public string Hint => Item.CanSelect ? $"{Item.Registration?.VersionLabel ?? Item.Version}　·　{Item.Source}" : Item.Restriction;
-        public string Description => Item.Detail;
+        private const string PendingReason="先前已送出，請到 Windows 設定核對，本次工作階段不重送。";
+        public bool CanSelect => Item.CanSelect && !pending;
+        public string Hint => pending ? PendingReason : Item.CanSelect ?
+            $"{Item.Registration?.VersionLabel ?? Item.Version}　·　{Item.Source}" : Item.Restriction;
+        private RemovalItem Display=>source.Display(Item);
+        public string Size=>Display.Size;
+        public string Origin=>Display.SizeSource switch {"Estimated"=>"登錄估值","Measured"=>"目錄量測",_=>""};
+        public string Description => string.Join("\n",new[]{pending ? PendingReason : "",RemovalAdvisory.Note(Item),Item.Detail,
+            $"容量 {Size}　{Display.SizeNote}"}
+            .Where(s=>s.Length>0));
+        public string PreviewDescription => Description+"\n"+RemovalAdvisory.Preview(source,Item);
         public bool Picked { get; set; }
         public string State { get; private set; }="尚未執行";
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -31,11 +40,22 @@ public partial class AdvancedAppsWindow : Window
     private Row[] plan=[];
     private CancellationTokenSource? running;
     private bool submitted;
+    internal RemovalListCache? ListCache {get;init;}
+    internal Exclusions? SizeExclusions {get;init;}
+    internal Func<RemovalItem,Exclusions,CancellationToken,long?>? MeasureSize {get;init;}
+    internal Action LaunchSettings {get;init;}=()=>
+    {
+        using var process=Process.Start(new ProcessStartInfo("ms-settings:appsfeatures"){UseShellExecute=true});
+    };
+    internal Action<Window,object> SaveReport {get;init;}=ArchiveWindow.SaveJson;
     internal IReadOnlyList<RemovalResidue> SelectedResidues { get; private set; }=[];
     internal RemovalResidue? SelectedResidue => SelectedResidues.Count==1 ? SelectedResidues[0] : null;
     internal IReadOnlyList<string> CompletedResults => completed;
 
-    internal AdvancedAppsWindow(bool allowChanges) : this(allowChanges,RemovalFlow.Windows(),null) { }
+    internal AdvancedAppsWindow(bool allowChanges) : this(allowChanges,RemovalFlow.Windows(),null)
+    {
+        ListCache=RemovalListCache.Shared;
+    }
 
     internal AdvancedAppsWindow(bool allowChanges,RemovalFlow flow,RemovalCatalog? initial)
     {
@@ -62,7 +82,12 @@ public partial class AdvancedAppsWindow : Window
             StopWaiting();
         };
         Settings.IsEnabled=allowChanges;
-        if (initial==null) Loaded+=async (_,_)=>await RefreshAsync();
+        if (initial==null) Loaded+=async (_,_)=>
+        {
+            if(ListCache?.Read() is { } previous && previous.Catalog.SizeScope==InstallationSizes.Scope(SizeExclusions))
+                Display(previous.Catalog,previous.CapturedAt,true);
+            else await RefreshAsync();
+        };
         else Display(initial);
     }
 
@@ -81,34 +106,58 @@ public partial class AdvancedAppsWindow : Window
     }
 
     private async void Reload(object sender,RoutedEventArgs e) => await RefreshAsync();
+    private void ExportAppsClick(object sender,RoutedEventArgs e)
+    {
+        if(ExportApps.IsEnabled && running==null && !submitted)
+            SaveReport(this,CommandRouter.Envelope("uninstall",catalog));
+    }
 
     private async Task RefreshAsync()
     {
         if (running!=null) return;
         ReturnToList();
-        Display(new([]));
+        var scan=ListCache?.Invalidate();
+        Display(null);
         using var stop=new CancellationTokenSource();
         SetBusy(stop);
         Status.Text="正在讀取 Windows 登錄、MSI 與本帳戶的 AppX 套件…";
         try
         {
-            var result=await Task.Run(()=>flow.Read(true,stop.Token),stop.Token);
+            var inventory=await Task.Run(()=>flow.Read(true,stop.Token),stop.Token);
             stop.Token.ThrowIfCancellationRequested();
-            Display(result);
+            Status.Text="正在核對缺少估值或估值過大的安裝目錄，可停止等待…";
+            var result=await Task.Run(()=>InstallationSizes.Apply(inventory,SizeExclusions,stop.Token,MeasureSize),stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
+            var entry=scan.HasValue ? ListCache!.Store(scan.Value,result) : null;
+            Display(result,entry?.CapturedAt);
         }
         catch (OperationCanceledException) { Status.Text="已停止讀取，請重新掃描。"; }
         catch (Exception ex) { Status.Text=$"無法載入清單（{ex.GetType().Name}），請重新掃描。"; }
         finally { SetBusy(null); UpdateCount(); }
     }
 
-    private void Display(RemovalCatalog result)
+    private void InvalidateList()
     {
-        catalog=result;
-        rows=catalog.Items.Distinct().ToDictionary(item=>item,item=>new Row(item));
+        ListCache?.Invalidate();
+        ExportApps.IsEnabled=false;
+        ExportApps.ToolTip="請重新掃描後再匯出。";
+        ListTime.Text="清單可能已過期，請重新掃描。";
+        ListTime.Visibility=Visibility.Visible;
+    }
+
+    private void Display(RemovalCatalog? result,DateTimeOffset? time=null,bool cached=false)
+    {
+        ListTime.Visibility=time.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        ListTime.Text=time is { } whenRead ? (cached ? "快取" : "已掃描")+$" · {whenRead.LocalDateTime:yyyy/MM/dd HH:mm}"+
+            (cached ? "　解除安裝前會重新核對。要匯出最新清單，請按「重新掃描」。" : "") : "";
+        ExportApps.IsEnabled=result!=null && !cached;
+        ExportApps.ToolTip=ExportApps.IsEnabled ? "另存本次完整清單 JSON，含篩選外的程式、路徑及讀取限制。" : "請先完成重新掃描。";
+        catalog=result ?? new([]);
+        rows=catalog.Items.Distinct().ToDictionary(item=>item,item=>new Row(item,catalog,flow.Pending.ContainsKey(item.Key)));
         Status.Text=(allowChanges ? "" : "目前僅供演練。")+
             (catalog.Errors>0 ? $"有 {catalog.Errors} 筆登錄讀取失敗，已停用桌面程式操作。" : "")+
             (catalog.AppxError==null ? "" : catalog.AppxError+"。")+
-            "大小為登錄估計值。若無法勾選，可選取該列查看限制，再到 Windows 設定處理。";
+            "容量不代表可釋放空間。選取程式查看容量來源、限制與下一步。";
         Filter();
     }
 
@@ -136,7 +185,7 @@ public partial class AdvancedAppsWindow : Window
 
     private void PickVisible(object sender,RoutedEventArgs e)
     {
-        foreach (var row in Apps.Items.Cast<Row>()) row.Picked=row.Item.CanSelect;
+        foreach (var row in Apps.Items.Cast<Row>()) row.Picked=row.CanSelect;
         Apps.Items.Refresh();
         UpdateCount();
     }
@@ -157,10 +206,12 @@ public partial class AdvancedAppsWindow : Window
     private void Review(object sender,RoutedEventArgs e)
     {
         if (running!=null || submitted) return;
-        plan=rows.Values.Where(x=>x.Picked && catalog.Current(x.Item)).ToArray();
+        plan=rows.Values.Where(x=>x.Picked && x.CanSelect && catalog.Current(x.Item)).ToArray();
         if (plan.Length==0) return;
+        Settings.IsEnabled=false;
         Plan.ItemsSource=plan;
         CatalogPane.Visibility=Scan.Visibility=Preview.Visibility=Visibility.Collapsed;
+        ExportApps.Visibility=Visibility.Collapsed;
         ReviewPane.Visibility=Back.Visibility=Visibility.Visible;
         TitleText.Text="解除安裝演練";
         Counts.Text=$"共 {plan.Length:N0} 個程式，含篩選外的勾選";
@@ -178,11 +229,13 @@ public partial class AdvancedAppsWindow : Window
     {
         submitted=false;
         plan=[];
+        Settings.IsEnabled=allowChanges;
         Plan.ItemsSource=null;
         Residues.ItemsSource=null;
         Consent.IsChecked=false;
         ReviewPane.Visibility=Back.Visibility=Accept.Visibility=ResiduePane.Visibility=Visibility.Collapsed;
         CatalogPane.Visibility=Scan.Visibility=Preview.Visibility=Visibility.Visible;
+        ExportApps.Visibility=Visibility.Visible;
         TitleText.Text="批次解除安裝";
         UpdateCount();
     }
@@ -198,6 +251,7 @@ public partial class AdvancedAppsWindow : Window
     {
         if (!Ready) return;
         submitted=true;
+        InvalidateList();
         using var stop=new CancellationTokenSource();
         SetBusy(stop);
         Back.Visibility=Accept.Visibility=Consent.Visibility=Visibility.Collapsed;
@@ -214,7 +268,17 @@ public partial class AdvancedAppsWindow : Window
                 Plan.ScrollIntoView(row);
                 row.SetStatus(row.Item.Type=="Steam" ? "請留意 Steam 確認視窗。等待遊戲登錄移除，最多 10 分鐘…" :
                     "核對身分、等待結束與回讀…");
-                var outcome=await Task.Run(()=>flow.RunAsync(catalog,row.Item,true,stop.Token));
+                int step=attempted;
+                void ProgressChanged(string message)=>Dispatcher.InvokeAsync(()=>
+                {
+                    if(running==stop && !stop.IsCancellationRequested && attempted==step)
+                    {
+                        row.SetStatus(message);
+                        Status.Text=$"第 {step} / {plan.Length} 項　"+message;
+                    }
+                });
+                var execution=flow with {InstallerProgress=ProgressChanged};
+                var outcome=await Task.Run(()=>execution.RunAsync(catalog,row.Item,true,stop.Token));
                 row.SetStatus(outcome.Message);
                 if (!outcome.Removed) break;
                 done++;
@@ -262,10 +326,11 @@ public partial class AdvancedAppsWindow : Window
 
     private void OpenSettings(object sender,RoutedEventArgs e)
     {
-        if (!allowChanges || running!=null) return;
+        if (!Settings.IsEnabled || !allowChanges || running!=null) return;
+        InvalidateList();
         try
         {
-            using var process=Process.Start(new ProcessStartInfo("ms-settings:appsfeatures"){UseShellExecute=true});
+            LaunchSettings();
             Status.Text="已要求開啟 Windows 設定，沒有送出解除安裝。返回後請重新掃描。";
         }
         catch (Exception ex) { Status.Text=$"無法開啟設定（{ex.GetType().Name}），請手動前往 Windows 的已安裝應用程式。"; }

@@ -13,6 +13,8 @@ internal static class AppsWindows
 
     internal static AppServices Services() => new(Read,ProductName,Launch,RuleRoots.Current)
     {
+        InstallerBusy=InstallerGate.WindowsBusy,
+        ReleaseMsi=selected=>RemovalFlow.Session.TryRemove(selected.Key,out _),
         ReserveMsi=(selected,token)=>
         {
             var catalog=RemovalWindows.Read(false,token);

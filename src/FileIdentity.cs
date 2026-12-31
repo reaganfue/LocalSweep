@@ -38,11 +38,12 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
         return Describe(handle,path);
     }
 
-    private static IndexedFile? Describe(SafeFileHandle handle,string path)
+    private static IndexedFile? Describe(SafeFileHandle handle,string path,bool directory=false)
     {
         if (handle.IsInvalid || !GetFileInformationByHandle(handle,out var info))
             throw new IOException("無法取得檔案資訊。");
-        if ((info.Attributes & (FileInventory.Skip|FileAttributes.Directory))!=0 || info.Links!=1) return null;
+        if ((info.Attributes & FileInventory.Skip)!=0 || info.Attributes.HasFlag(FileAttributes.Directory)!=directory ||
+            (!directory && info.Links!=1)) return null;
         var identity=new FileIdentity(info.Volume,((ulong)info.IndexHigh<<32)|info.IndexLow);
         if (identity.Index==0) return null;
         var expected=@"\\?\"+path;
@@ -50,10 +51,38 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
         if (GetFinalPathNameByHandleW(handle,resolved,(uint)resolved.Capacity,0)!=expected.Length ||
             !expected.Equals(resolved.ToString(),StringComparison.OrdinalIgnoreCase))
             throw new IOException("檔案位置已變更或無法確認。");
-        return new(path,((long)info.SizeHigh<<32)|info.SizeLow,DateTime.FromFileTimeUtc(Time(info.Modified)))
+        return new(path,directory ? 0 : ((long)info.SizeHigh<<32)|info.SizeLow,DateTime.FromFileTimeUtc(Time(info.Modified)))
         {
             Created=DateTime.FromFileTimeUtc(Time(info.Created)),Identity=identity,Attributes=info.Attributes
         };
+    }
+
+    private static SafeFileHandle OpenDirectory(string path,FileShare share) =>
+        CreateFileW(@"\\?\"+path,0x80,share,IntPtr.Zero,FileMode.Open,
+            0x02000000|OpenReparsePoint|OpenNoRecall,IntPtr.Zero);
+
+    internal static IndexedFile? InspectDirectory(string path)
+    {
+        using var handle=OpenDirectory(path,FileShare.ReadWrite|FileShare.Delete);
+        return Describe(handle,path,true);
+    }
+
+    internal static SafeFileHandle LockDirectory(IndexedFile folder)
+    {
+        var handle=OpenDirectory(folder.Path,FileShare.ReadWrite);
+        try
+        {
+            VerifyDirectory(handle,folder);
+            return handle;
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal static void VerifyDirectory(SafeFileHandle handle,IndexedFile folder)
+    {
+        if(!FileInventory.AllowedFolder(folder.Path) || ProtectedPaths.InventoryOnly(folder.Path) ||
+            Describe(handle,folder.Path,true)!=folder || InspectDirectory(folder.Path)!=folder)
+            throw new IOException("資料夾已變更或無法核對。");
     }
 
     internal static FileStream OpenIndexed(IndexedFile file)

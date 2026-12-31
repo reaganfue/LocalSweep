@@ -14,19 +14,70 @@
             <Style x:Key="Value" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                 <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,6,0,0"/>
             </Style>
+            <Style x:Key="Setting" TargetType="TextBox">
+                <Setter Property="Padding" Value="8,6"/>
+                <Setter Property="Margin" Value="0,4,14,0"/>
+                <Setter Property="BorderBrush" Value="#B7C6DD"/>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
     <DockPanel Margin="18">
         <DockPanel DockPanel.Dock="Top" Margin="6,0,6,9">
             <Button DockPanel.Dock="Right" Content="關閉" IsCancel="True" Click="CloseClick" Margin="8,0,0,0"/>
-            <Button DockPanel.Dock="Right" x:Name="Pause" Content="暫停" Style="{StaticResource Outline}" Click="PauseClick"/>
+            <Button DockPanel.Dock="Right" x:Name="Pause" Content="暫停" Style="{StaticResource Outline}" Click="PauseClick" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" x:Name="RecordStream" Content="錄製 NDJSON" IsEnabled="False"
+                    Style="{StaticResource Outline}" Click="RecordClick" Margin="8,0,0,0" ToolTip="取得快照後可開始錄製。"/>
+            <Button DockPanel.Dock="Right" x:Name="SaveSnapshot" Content="另存 JSON" IsEnabled="False"
+                    Style="{StaticResource Outline}" Click="SaveClick" ToolTip="取得快照後可另存。"/>
             <StackPanel>
                 <TextBlock Text="即時狀態" FontSize="23" FontWeight="Bold"/>
                 <TextBlock x:Name="Timestamp" Style="{StaticResource Caption}" Text="正在取樣…"/>
             </StackPanel>
         </DockPanel>
-        <TextBlock DockPanel.Dock="Bottom" x:Name="Notice" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="6,6,6,0"/>
+        <ScrollViewer DockPanel.Dock="Bottom" MaxHeight="92" VerticalScrollBarVisibility="Auto" Margin="6,6,6,0">
+            <StackPanel>
+                <TextBlock x:Name="StreamStatus" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{StaticResource Blue}"/>
+                <TextBlock x:Name="SaveStatus" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                <TextBlock x:Name="Notice" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+            </StackPanel>
+        </ScrollViewer>
         <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+          <StackPanel>
+            <Border Style="{StaticResource Panel}">
+                <Expander x:Name="MonitorSettings">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="監控設定" FontWeight="SemiBold" Margin="4,0,18,0"/>
+                            <TextBlock x:Name="ActiveSettings" Style="{StaticResource Caption}"/>
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Margin="0,12,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="取樣間隔"/>
+                                <TextBox x:Name="SampleInterval" Text="1s" Style="{StaticResource Setting}" AutomationProperties.Name="取樣間隔"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="單一程序 CPU 門檻 (%)"/>
+                                <TextBox x:Name="CpuThreshold" Text="100" Style="{StaticResource Setting}" AutomationProperties.Name="單一程序 CPU 門檻百分比"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="超過門檻的持續時間"/>
+                                <TextBox x:Name="CpuWindow" Text="5m" Style="{StaticResource Setting}" AutomationProperties.Name="超過 CPU 門檻的持續時間"/>
+                            </StackPanel>
+                            <CheckBox Grid.Column="3" x:Name="CpuAlerts" Content="CPU 警示" IsChecked="True" Margin="2,0,18,9" VerticalAlignment="Bottom"/>
+                            <Button Grid.Column="4" x:Name="ApplySettings" Content="套用設定" Style="{StaticResource Main}" Click="ApplyClick" VerticalAlignment="Bottom"/>
+                        </Grid>
+                        <TextBlock Text="期間可填 1ms 至 24h，單位用 ms、s、m 或 h。取樣約需半秒，間隔較短時依實際速度更新。"
+                                   Style="{StaticResource Caption}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SettingsMessage" Text="設定只在本視窗有效。套用後重新計算 CPU 警示時間。" Style="{StaticResource Value}"/>
+                    </StackPanel>
+                </Expander>
+            </Border>
             <StackPanel x:Name="Cards">
                 <Border Style="{StaticResource Panel}">
                     <DockPanel>
@@ -53,6 +104,7 @@
                             <TextBlock x:Name="Memory" Style="{StaticResource Headline}" Text="記憶體"/>
                             <ProgressBar x:Name="MemoryBar" Style="{StaticResource Meter}" Margin="0,10,0,2"/>
                             <TextBlock x:Name="Available" Style="{StaticResource Value}"/>
+                            <TextBlock x:Name="MemoryLeader" Style="{StaticResource Value}"/>
                             <TextBlock x:Name="MemoryAlert" Style="{StaticResource Value}" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
@@ -106,6 +158,7 @@
                     </StackPanel>
                 </Border>
             </StackPanel>
+          </StackPanel>
         </ScrollViewer>
     </DockPanel>
 </Window>

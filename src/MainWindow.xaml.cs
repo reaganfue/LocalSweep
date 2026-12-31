@@ -14,6 +14,9 @@ public partial class MainWindow : Window
 {
     private enum Page { Home, Analysis, Preview, Review, Simulation, History, Apps, Files }
     private readonly Scanner scanner;
+    private readonly Func<Volume[]> readVolumes;
+    internal Func<string,CancellationToken,bool,bool,Task<Batch>> ReadScan {get;init;}
+    internal Action<Window,object> SaveReport {get;init;}=ArchiveWindow.SaveJson;
     private readonly ReviewModel review = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Stopwatch elapsed = new();
@@ -34,10 +37,12 @@ public partial class MainWindow : Window
     public MainWindow(Scanner scanner) : this(scanner,null) { }
 
     private readonly IRecycleBin? recycleBin;
-    internal MainWindow(Scanner scanner,IRecycleBin? bin)
+    internal MainWindow(Scanner scanner,IRecycleBin? bin,Func<Volume[]>? readVolumes=null)
     {
         recycleBin=bin;
         this.scanner = scanner;
+        ReadScan=scanner.ScanAsync;
+        this.readVolumes=readVolumes ?? (()=>Volume.Read().ToArray());
         InitializeComponent();
         Viewport.Fit(this);
         VersionLabel.Text="LocalSweep   v"+UpgradeClient.Current;
@@ -46,6 +51,7 @@ public partial class MainWindow : Window
         AppsView.PreviewRequested+=PreviewResidue;
         AppsView.Advanced.Click+=AdvancedClick;
         FilesView.ReviewSelected.Click+=ReviewUsage;
+        FilesView.ReviewBatch.Click+=ReviewUsage;
         FilesView.ReviewCopies.Click+=ReviewUsage;
         FilesView.CanStart=()=>active==null && OwnedWindows.Count==0 && !AppsView.UninstallPending;
         var guarded=new[]{NavMaintenance,NavArchive,NavExtended,ProjectTool,InstallerTool,AppsView.Advanced,AppsView.Confirm}
@@ -87,7 +93,7 @@ public partial class MainWindow : Window
 
     private void LoadDrives(bool initial = false)
     {
-        var volumes = Volume.Read().ToArray();
+        var volumes = readVolumes();
         var drive = volumes.FirstOrDefault(v=>Target.Text.StartsWith(v.Root,StringComparison.OrdinalIgnoreCase)) ?? volumes.FirstOrDefault();
         // A refresh updates capacity only. Mark a row selected only for an exact root.
         loadingDrives = true;
@@ -113,6 +119,18 @@ public partial class MainWindow : Window
     {
         LoadDrives();
         if (recycleBin is WindowsRecycleBin) RefreshHealth();
+    }
+
+    private void ExportVolumesClick(object sender,RoutedEventArgs e)
+    {
+        if(Available && current==Page.Home && Drives.ItemsSource is Volume[] volumes)
+            SaveReport(this,CommandRouter.Envelope("analyze",volumes));
+    }
+
+    private void ExportAnalysisClick(object sender,RoutedEventArgs e)
+    {
+        if(Available && current==Page.Analysis && ExportAnalysis.IsEnabled && result?.Disk is {} disk)
+            SaveReport(this,CommandRouter.Envelope("analyze",disk));
     }
 
     private CancellationTokenSource? healthCheck;
@@ -238,6 +256,10 @@ public partial class MainWindow : Window
         };
         Home.Visibility = VisibleIf(!busy && page == Page.Home);
         Analysis.Visibility = VisibleIf(!busy && page == Page.Analysis);
+        ExportAnalysis.IsEnabled=!busy && result is {DiskError:null,Disk:{Status:not "unavailable"}};
+        ExportAnalysis.ToolTip=ExportAnalysis.IsEnabled ?
+            "另存這次分析的本層項目與大型檔案，含完整路徑及掃描狀態。" :
+            "請按「開始掃描」或「重新掃描」以取得磁碟分析結果。快速掃描不含磁碟分析。";
         PreviewPanel.Visibility = VisibleIf(!busy && page == Page.Preview);
         ReviewPanel.Visibility = VisibleIf(!busy && page == Page.Review);
         Simulation.Visibility = VisibleIf(!busy && page==Page.Simulation);
@@ -357,7 +379,7 @@ public partial class MainWindow : Window
         ShowPage(current);
         try
         {
-            var batch = await scanner.ScanAsync(target,linked.Token,DeepMode.IsChecked==true,previewOnly);
+            var batch = await ReadScan(target,linked.Token,DeepMode.IsChecked==true,previewOnly);
             linked.Token.ThrowIfCancellationRequested();
             if (active != request) return;
             chosenRoot = Scanner.LocalDirectory(target);

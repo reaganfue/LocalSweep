@@ -17,7 +17,7 @@ public partial class ExclusionsWindow : Window
         this.review = review;
         InitializeComponent();
         Viewport.Fit(this);
-        Refresh(@"例如 C:\Temp\Logs。路徑依文字比對，不檢查檔案是否存在。");
+        Refresh(@"例如 C:\Temp\Logs 或 C:\Work\*\log?.txt。依文字比對，不檢查檔案是否存在。");
     }
 
     private void Refresh(string message)
@@ -43,7 +43,7 @@ public partial class ExclusionsWindow : Window
 
     private void AddClick(object sender, RoutedEventArgs e)
     {
-        var error = review.Exclude(PathInput.Text);
+        var error = review.ExcludeRule(PathInput.Text);
         if (error == null)
         {
             PathInput.Clear();

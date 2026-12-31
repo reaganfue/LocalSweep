@@ -58,14 +58,46 @@ internal sealed record RemovalFolder(string Path,FileIdentity Identity,DateTime 
     internal static bool Exclusive(RemovalCatalog list,string path,RemovalItem? owner)
     {
         if (list.Errors!=0 || list.AppxError!=null) return false;
+        string branch="\\"+IOPath.GetFileName(path);
+        static bool Mentions(string text,string directory)
+        {
+            for(int start=0;start<text.Length;)
+            {
+                int position=text.IndexOf(directory,start,StringComparison.OrdinalIgnoreCase);
+                if (position<0) return false;
+                int end=position+directory.Length;
+                if (end==text.Length || text[end] is '\\' or '"' or '\'' or ',' or ';' or '\t') return true;
+                if (text[end]==' ')
+                {
+                    var rest=text.AsSpan(end).TrimStart();
+                    if (rest.IsEmpty || rest[0] is '\\' or '"') return true;
+                    // A dash inside a quoted absolute path belongs to the name.
+                    // Without matching quotes it may start a separate option.
+                    if (rest[0]=='-' && !(position>0 && text[position-1]=='"' && text.IndexOf('"',end)>end))
+                        return true;
+                }
+                start=position+1;
+            }
+            return false;
+        }
+        bool References(string raw)
+        {
+            if (raw.Length==0) return false;
+            var text=raw.Replace('/','\\');
+            if (Mentions(text,path)) return true;
+            // Never expand registry strings or resolve their targets. An ambiguous
+            // root containing this exact directory component is not proof of exclusivity.
+            bool ambiguous=text.Contains('%') || text.Contains('~') || text.Contains(@"\\") ||
+                text.Contains(@"\.\") || text.Contains(@"\..\");
+            return ambiguous && Mentions(text,branch);
+        }
         foreach (var other in list.All)
         {
             if (owner!=null && other==owner) continue;
             if (other.UnclearLocation && (other.OwnerParent.Length==0 || Scanner.Within(other.OwnerParent,path) ||
                 Scanner.Within(path,other.OwnerParent)) || other.Path.Contains('~') ||
                 other.Path.Length>0 && (Scanner.Within(other.Path,path) || Scanner.Within(path,other.Path)) ||
-                other.Command.Contains(path+"\\",StringComparison.OrdinalIgnoreCase) ||
-                other.Icon.Contains(path+"\\",StringComparison.OrdinalIgnoreCase)) return false;
+                References(other.Command) || References(other.QuietCommand) || References(other.Icon)) return false;
         }
         return true;
     }

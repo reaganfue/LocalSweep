@@ -10,6 +10,7 @@ internal sealed record TargetSpec(string Path,string Category,string Reason,bool
     internal long? InventoryBytes {get;init;}
     internal string? Cost {get;init;}
     internal Func<string,CancellationToken,bool>? VerifyPair {get;init;}
+    internal SystemCleanupTarget? SystemItem {get;init;}
 }
 
 // An in-memory capability, never reconstructed from settings, reports or CLI input.
@@ -75,7 +76,7 @@ internal sealed class ScopeProof
     private static bool Permitted(TargetSpec source,Exclusions exclusions,CancellationToken token)
     {
         string path=source.Path;
-        if (exclusions.Matches(path) || exclusions.Entries.Any(x=>Scanner.Within(x,path)) ||
+        if (exclusions.Matches(path) || exclusions.ContainsDescendant(path,source.Directory) ||
             Scanner.Within(AppContext.BaseDirectory,path) || ProtectedPaths.IsSensitiveTree(path)) return false;
         foreach(var special in new[]{Environment.SpecialFolder.Windows,Environment.SpecialFolder.ProgramFiles,
             Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.CommonApplicationData,
@@ -143,6 +144,41 @@ internal sealed class ScopeProof
             }
         }
         return entries.OrderBy(s=>s.Relative,StringComparer.Ordinal).ToArray();
+    }
+
+    // Only the summary crosses the process boundary. The elevated process has
+    // to capture its own complete proof, including every child of an OTA task.
+    private static string Digest(Stamp[] entries) => Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entries)));
+
+    internal static SystemCleanupTarget DescribeSystemFolder(string path,string root,FileIdentity parent,
+        FileIdentity identity,CancellationToken token)
+    {
+        var entries=Snapshot(path,true,true,token);
+        var first=entries[0];
+        if(entries.Length is <2 or >4096 || first.Identity!=identity) throw new IOException("更新目錄無法核對。");
+        return new(path,"extra.ota",root,parent,identity,entries.Sum(e=>e.Size),first.Created,first.Modified,
+            first.Attributes,Digest(entries));
+    }
+
+    internal bool MatchesSystemItem(SystemCleanupTarget original) =>
+        parent==original.Parent && File.Path==original.Path && File.Identity==original.Identity &&
+        File.Created==original.Created && File.Modified==original.Modified && File.Size==original.Size &&
+        tree[0].Attributes==original.Attributes && (Folder ? Digest(tree)==original.Tree : original.Tree==null);
+
+    internal bool MatchesInventory(FileInventory inventory,IndexedFile selected,CancellationToken token)
+    {
+        var remaining=tree.ToDictionary(node=>node.Relative,StringComparer.Ordinal);
+        IEnumerable<IndexedFile> originals=Folder ? inventory.Subtree(File.Path) : [selected];
+        foreach(var file in originals)
+        {
+            token.ThrowIfCancellationRequested();
+            string relative=file.Path==File.Path ? "" : Path.GetRelativePath(File.Path,file.Path);
+            if(!remaining.Remove(relative,out var stamp) || stamp.Identity!=file.Identity ||
+                stamp.Size!=file.Size || stamp.Attributes!=file.Attributes ||
+                stamp.Created!=file.Created || stamp.Modified!=file.Modified) return false;
+        }
+        return remaining.Count==0;
     }
 
     internal bool At(string path,bool before,CancellationToken token=default)

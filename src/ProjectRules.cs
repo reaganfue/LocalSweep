@@ -33,7 +33,15 @@ internal static partial class ProjectRules
         return true;
     }
 
-    private static bool InsideUnityTree(string path)
+    private static bool ExcludedPath(string path,Exclusions? excluded) =>
+        excluded?.Matches(path)==true || ProtectedPaths.NoRead(path);
+
+    // A project may have eligible siblings. An artifact must be safe as a whole.
+    private static bool ExcludedTarget(string path,bool directory,Exclusions? excluded) =>
+        ExcludedPath(path,excluded) || excluded?.ContainsDescendant(path,directory)==true ||
+        directory && ProtectedPaths.NoReadRoots.Any(root=>Scanner.Within(root,path));
+
+    private static bool InsideUnityTree(string path,Exclusions? excluded)
     {
         for (DirectoryInfo? dir=new(path); dir!=null; dir=dir.Parent)
         {
@@ -44,11 +52,12 @@ internal static partial class ProjectRules
                 var assets=Path.Combine(parent.FullName,"Assets");
                 var settings=Path.Combine(parent.FullName,"ProjectSettings");
                 var version=Path.Combine(settings,"ProjectVersion.txt");
-                if (!Exists(assets) || !Exists(settings)) continue;
-                const FileAttributes normal=FileAttributes.Directory|FileInventory.Skip;
-                if ((File.GetAttributes(assets)&normal)!=FileAttributes.Directory ||
-                    (File.GetAttributes(settings)&normal)!=FileAttributes.Directory) return true;
-                if (Exists(version)) return true;
+                if (ExcludedPath(assets,excluded)) return true;
+                if (!Exists(assets)) continue;
+                if (ExcludedPath(settings,excluded)) return true;
+                if (!Exists(settings)) continue;
+                if (!ExtendedRules.Folder(assets) || !ExtendedRules.Folder(settings) ||
+                    ExcludedPath(version,excluded) || Exists(version)) return true;
             }
             catch (Exception e) when (ExtendedRules.ReadFailure(e)) { return true; }
         }
@@ -62,11 +71,16 @@ internal static partial class ProjectRules
             file.Extension.ToLowerInvariant() is ".csproj" or ".fsproj" or ".vbproj" or ".sln");
 
     internal static IEnumerable<ExtendedTarget> Scan(string root,CancellationToken token,bool unity=false,
-        Func<string,bool>? syncFolder=null)
+        Func<string,bool>? syncFolder=null,Exclusions? excluded=null,Action<string>? skipped=null)
     {
         token.ThrowIfCancellationRequested();
         var roots=RuleRoots.Current;
         root=Path.TrimEndingDirectorySeparator(root);
+        if (ExcludedPath(root,excluded))
+        {
+            skipped?.Invoke("排除或禁讀");
+            yield break;
+        }
         if (!SafeProject(root,roots) || FileIdentity.Read(root,directory:true) is not { } rootId)
             throw new IOException("請選擇本機固定磁碟上的專案或專案集合，不支援磁碟根目錄、連結或受保護位置。");
         var pending=new Stack<(string Path,int Depth)>();
@@ -75,7 +89,11 @@ internal static partial class ProjectRules
         while (pending.TryPop(out var next))
         {
             token.ThrowIfCancellationRequested();
-            if (!SafeProject(next.Path,roots) || InsideUnityTree(next.Path)) continue;
+            if (ExcludedPath(next.Path,excluded) || !SafeProject(next.Path,roots) || InsideUnityTree(next.Path,excluded))
+            {
+                skipped?.Invoke("受保護的目錄");
+                continue;
+            }
             var candidates=new List<FileSystemInfo>();
             bool project=false;
             try
@@ -83,32 +101,71 @@ internal static partial class ProjectRules
                 foreach (var item in new DirectoryInfo(next.Path).EnumerateFileSystemInfos())
                 {
                     token.ThrowIfCancellationRequested();
-                    if ((item.Attributes&FileInventory.Skip)!=0) continue;
+                    if (ExcludedPath(item.FullName,excluded))
+                    {
+                        skipped?.Invoke("排除或禁讀");
+                        continue;
+                    }
+                    if ((item.Attributes&FileInventory.Skip)!=0)
+                    {
+                        skipped?.Invoke("連結、離線或系統項目");
+                        continue;
+                    }
                     if (item is FileInfo file)
                     {
                         if (ProjectMarker(file)) project=true;
                         if (file.Extension.Equals(".log",Ignore)) candidates.Add(file);
                     }
-                    else if (item.Name.Equals("Library",Ignore))
+                    else if (Artifacts.Contains(item.Name))
                     {
-                        if (unity && UnityFolders(next.Path)) candidates.Add(item);
+                        if (ExcludedTarget(item.FullName,true,excluded)) skipped?.Invoke("產物內有排除或禁讀項目");
+                        else if (!item.Name.Equals("Library",Ignore)) candidates.Add(item);
+                        else if (!unity) skipped?.Invoke("未啟用 Unity Library");
+                        else if (UnityFolders(next.Path,excluded)) candidates.Add(item);
+                        else skipped?.Invoke("無法核對 Unity 標記");
                     }
-                    else if (Artifacts.Contains(item.Name)) candidates.Add(item);
-                    else if (next.Depth<4 && !Omit.Contains(item.Name)) pending.Push((item.FullName,next.Depth+1));
+                    else if (Omit.Contains(item.Name)) skipped?.Invoke("受保護的目錄");
+                    else if (next.Depth>=4) skipped?.Invoke("超過四層深度");
+                    else pending.Push((item.FullName,next.Depth+1));
                 }
             }
-            catch (Exception e) when (ExtendedRules.ReadFailure(e)) { continue; }
-            if (candidates.Count==0 || FileIdentity.Read(next.Path,directory:true) is not { } projectId) continue;
+            catch (Exception e) when (ExtendedRules.ReadFailure(e))
+            {
+                if (next.Depth==0) throw new IOException("無法讀取專案根目錄。",e);
+                skipped?.Invoke("目錄讀取失敗");
+                continue;
+            }
+            if (candidates.Count==0) continue;
+            if (FileIdentity.Read(next.Path,directory:true) is not { } projectId)
+            {
+                if (next.Depth==0) throw new IOException("無法核對專案根目錄。");
+                skipped?.Invoke("無法核對專案身分");
+                continue;
+            }
             foreach (var item in candidates)
             {
                 token.ThrowIfCancellationRequested();
                 var path=item.FullName;
                 var directory=item is DirectoryInfo;
                 bool library=directory && item.Name.Equals("Library",Ignore);
-                if (!project && !library) continue;
-                if (FileIdentity.Read(path,directory:directory) is not { } id) continue;
-                var target=new Artifact(root,rootId,next.Path,projectId,path,id,directory,syncFolder);
-                var hold=target.Block(processes,token);
+                if (!project && !library)
+                {
+                    skipped?.Invoke("產物缺少專案標記");
+                    continue;
+                }
+                if (ExcludedTarget(path,directory,excluded))
+                {
+                    skipped?.Invoke("排除或禁讀");
+                    continue;
+                }
+                if (FileIdentity.Read(path,directory:directory) is not { } id)
+                {
+                    skipped?.Invoke("無法核對產物身分或連結");
+                    continue;
+                }
+                var target=new Artifact(root,rootId,next.Path,projectId,path,id,directory,syncFolder,excluded);
+                var hold=target.Block(processes,token,out var bytes);
+                token.ThrowIfCancellationRequested();
                 string? cost=item.Name.ToLowerInvariant() switch
                 {
                     "node_modules" or "vendor" or ".venv" or "venv"=>"須下載",
@@ -120,19 +177,23 @@ internal static partial class ProjectRules
                     : directory
                     ? "將整個產物資料夾一併回收。請確認沒有手動修改，之後可能需要網路重新安裝相依套件或建置。"
                     : "專案直屬記錄檔，疑難排解時可能仍需要。",directory,
-                    ()=>hold==null && target.Block(new(ProcessPaths),CancellationToken.None)==null,hold){Cost=cost};
+                    ()=>hold==null && target.Block(new(ProcessPaths),CancellationToken.None,out var current)==null &&
+                        current==bytes,hold){Cost=cost,InventoryBytes=bytes};
             }
         }
+        token.ThrowIfCancellationRequested();
     }
 
     private sealed record Artifact(string Root,FileIdentity RootId,string Project,FileIdentity ProjectId,
-        string Target,FileIdentity TargetId,bool Directory,Func<string,bool>? SyncFolder)
+        string Target,FileIdentity TargetId,bool Directory,Func<string,bool>? SyncFolder,Exclusions? Excluded)
     {
-        internal string? Block(Lazy<string[]?> processes,CancellationToken token)
+        internal string? Block(Lazy<string[]?> processes,CancellationToken token,out long? bytes)
         {
+            bytes=null;
             try
             {
-                if (!SafeProject(Project,RuleRoots.Current) || InsideUnityTree(Project) ||
+                if (ExcludedTarget(Target,Directory,Excluded) || !SafeProject(Project,RuleRoots.Current) ||
+                    InsideUnityTree(Project,Excluded) ||
                     !Scanner.Within(Project,Root) ||
                     !Project.Equals(Path.GetDirectoryName(Target),Ignore) || FileIdentity.Read(Root,directory:true)!=RootId ||
                     FileIdentity.Read(Project,directory:true)!=ProjectId || FileIdentity.Read(Target,directory:Directory)!=TargetId)
@@ -140,39 +201,62 @@ internal static partial class ProjectRules
                 bool library=Directory && Path.GetFileName(Target).Equals("Library",Ignore);
                 if (library)
                 {
-                    if (!UnityFolders(Project) || !UnityProject()) return Unsupported;
+                    if (!UnityFolders(Project,Excluded) || !UnityProject()) return Unsupported;
                 }
                 else
                 {
-                    var markers=new DirectoryInfo(Project).EnumerateFiles().Where(ProjectMarker)
-                        .Where(f=>FileIdentity.Inspect(f.FullName)!=null).Select(f=>f.Name)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var markers=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var file in new DirectoryInfo(Project).EnumerateFiles())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (!ExcludedPath(file.FullName,Excluded) && ProjectMarker(file) &&
+                            FileIdentity.Inspect(file.FullName)!=null) markers.Add(file.Name);
+                    }
                     if (markers.Count==0 || !Kind(markers)) return Unsupported;
                 }
                 if (processes.Value is not { Length:>0 } snapshot) return Unknown;
                 if (library && (NamesPath(snapshot,Project) || snapshot.Any(s=>s.EndsWith(@"\Unity.exe",Ignore))))
                     return "請先關閉 Unity 編輯器及使用此專案的程式。";
                 if (NamesPath(snapshot,Target)) return "其他程序正在使用這個路徑，請關閉後重新掃描。";
-                if (!Untracked(Project,Target)) return "受版本控制或無法核對追蹤狀態，已保留。";
-                return InspectTree(token);
+                token.ThrowIfCancellationRequested();
+                if (!RepositoryDataAllowed() || !Untracked(Project,Target)) return "受版本控制或無法核對追蹤狀態，已保留。";
+                return InspectTree(token,out bytes);
             }
-            catch (Exception e) when (ExtendedRules.ReadFailure(e) || e is JsonException or InvalidOperationException or InvalidDataException)
+            catch (Exception e) when (ExtendedRules.ReadFailure(e) ||
+                e is JsonException or InvalidOperationException or InvalidDataException or OverflowException)
             { return Unknown; }
+        }
+
+        // Untracked probes ancestor metadata. Do not let it consult an excluded repository or index.
+        private bool RepositoryDataAllowed()
+        {
+            for (DirectoryInfo? dir=new(Project);dir!=null;dir=dir.Parent)
+            {
+                string root=dir.FullName;
+                string repo=Path.Combine(root,".git");
+                if (ExcludedPath(Path.Combine(root,".hg"),Excluded) ||
+                    ExcludedPath(Path.Combine(root,".svn"),Excluded) || ExcludedPath(repo,Excluded)) return false;
+                if (Exists(repo)) return !ExcludedTarget(repo,true,Excluded);
+            }
+            return true;
         }
 
         private bool UnityProject()
         {
             var temp=Path.Combine(Project,"Temp");
-            if (Exists(temp) && (!ExtendedRules.Folder(temp) || Exists(Path.Combine(temp,"UnityLockfile")))) return false;
+            var unityLock=Path.Combine(temp,"UnityLockfile");
+            if (ExcludedPath(temp,Excluded) || Exists(temp) && (!ExtendedRules.Folder(temp) ||
+                ExcludedPath(unityLock,Excluded) || Exists(unityLock))) return false;
             string version=ReadMarker(Path.Combine(Project,@"ProjectSettings\ProjectVersion.txt"));
             if (!Regex.IsMatch(version,@"(?m)^m_EditorVersion: [0-9]{4}\.[0-9]+\.[0-9]+[abfp][0-9]+\r?$")) return false;
             using var doc=JsonDocument.Parse(ReadMarker(Path.Combine(Project,@"Packages\manifest.json")));
             return doc.RootElement.TryGetProperty("dependencies",out var items) && items.ValueKind==JsonValueKind.Object;
         }
 
-        private static string ReadMarker(string path)
+        private string ReadMarker(string path)
         {
-            if (FileIdentity.Inspect(path) is not {Size:>0 and <=1048576} file) throw new InvalidDataException();
+            if (ExcludedPath(path,Excluded) || FileIdentity.Inspect(path) is not {Size:>0 and <=1048576} file)
+                throw new InvalidDataException();
             using var stream=FileIdentity.OpenIndexed(file);
             using var reader=new StreamReader(stream);
             string value=reader.ReadToEnd();
@@ -180,7 +264,7 @@ internal static partial class ProjectRules
             return value;
         }
 
-        private static bool Package(string path,bool build=false)
+        private bool Package(string path,bool build=false)
         {
             using var json=JsonDocument.Parse(ReadMarker(path));
             var obj=json.RootElement;
@@ -212,8 +296,10 @@ internal static partial class ProjectRules
             };
         }
 
-        private string? InspectTree(CancellationToken token)
+        private string? InspectTree(CancellationToken token,out long? bytes)
         {
+            bytes=null;
+            long total=0;
             var guard=new Rule(Project,"","");
             string kind=Directory ? Path.GetFileName(Target).ToLowerInvariant() : "*.log";
             var pending=new Stack<FileSystemInfo>();
@@ -224,7 +310,8 @@ internal static partial class ProjectRules
             {
                 token.ThrowIfCancellationRequested();
                 string path=item.FullName;
-                if (++count>250000 || (item.Attributes&(FileInventory.Skip|FileAttributes.ReadOnly))!=0 ||
+                if (++count>250000 || ExcludedPath(path,Excluded) ||
+                    (item.Attributes&(FileInventory.Skip|FileAttributes.ReadOnly))!=0 ||
                     item.Name.EndsWith('.') || item.Name.EndsWith(' ') || ExtendedRules.Personal(item) ||
                     ProtectedPaths.Contains(path,guard) ||
                     item is DirectoryInfo && !ExtendedRules.CanDescend(path,SyncFolder) ||
@@ -254,7 +341,8 @@ internal static partial class ProjectRules
                     }
                     continue;
                 }
-                if (FileIdentity.Read(path)==null) return Unknown;
+                if (FileIdentity.Inspect(path) is not {Size:>=0} file) return Unknown;
+                total=checked(total+file.Size);
                 string relative=Path.GetRelativePath(Target,path).ToLowerInvariant();
                 string ext=item.Extension.ToLowerInvariant();
                 if (kind=="library" && !UnityGenerated(relative,false)) return Unsupported;
@@ -291,12 +379,14 @@ internal static partial class ProjectRules
                     _=>false
                 };
             }
-            return signature && (kind is not ("venv" or ".venv") || executable) ? null : Unsupported;
+            if (!signature || kind is "venv" or ".venv" && !executable) return Unsupported;
+            bytes=total;
+            return null;
         }
     }
 
-    private static bool UnityFolders(string project) => new[]{"Assets","ProjectSettings","Packages"}
-        .All(name=>ExtendedRules.Folder(Path.Combine(project,name)));
+    private static bool UnityFolders(string project,Exclusions? excluded) => new[]{"Assets","ProjectSettings","Packages"}
+        .Select(name=>Path.Combine(project,name)).All(path=>!ExcludedPath(path,excluded) && ExtendedRules.Folder(path));
 
     // Never let a recognizable database justify arbitrary adjacent source, assets or backups.
     private static bool UnityGenerated(string relative,bool directory)

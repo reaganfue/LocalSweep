@@ -201,9 +201,12 @@ public partial class AppsPage : UserControl
 
         void ReportResult(AppDispatch result)
         {
-            if (result is AppDispatch.Stale or AppDispatch.Cancelled) pending=null;
+            if (result is AppDispatch.Stale or AppDispatch.Cancelled or AppDispatch.InstallerBusy or
+                AppDispatch.InstallerUnknown) pending=null;
             Report(result switch
             {
+                AppDispatch.InstallerBusy=>InstallerGate.Busy,
+                AppDispatch.InstallerUnknown=>InstallerGate.Unknown,
                 AppDispatch.Installer=>"已請 Windows Installer 處理。請依視窗指示操作，完成後重新整理。",
                 AppDispatch.Settings=>"已請 Windows 開啟設定。請在設定中選擇要移除的程式，完成後重新整理。",
                 AppDispatch.Stale=>"所選安裝記錄已變動或無法讀取，未啟動解除安裝。請重新整理。",

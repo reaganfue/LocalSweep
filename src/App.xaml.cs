@@ -5,10 +5,14 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        if (e.Args is [MaintenanceElevation.Switch,..])
+        if (e.Args is [MaintenanceElevation.Switch or SystemCleanupElevation.Switch,..])
         {
             ShutdownMode=ShutdownMode.OnExplicitShutdown;
-            try { Shutdown(await MaintenanceElevation.RunOnceAsync(e.Args)); }
+            try
+            {
+                Shutdown(e.Args[0]==SystemCleanupElevation.Switch ?
+                    await SystemCleanupElevation.RunOnceAsync(e.Args) : await MaintenanceElevation.RunOnceAsync(e.Args));
+            }
             catch (Exception) { Shutdown(2); }
             return;
         }

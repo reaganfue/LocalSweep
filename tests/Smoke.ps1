@@ -123,9 +123,47 @@ public static class TestDrive {
             Start-Sleep -Milliseconds 100
             if ([datetime]::UtcNow -gt $deadline) { throw 'Missing file analysis result' }
         } until ((Wait-Widget 'FileStatus').Current.Name -like '*400 B*')
+        # A1.01/04/08/10: the scan shows a summary and the overview only offers inspection.
+        $summary = Wait-Widget 'OverviewSummary'
+        if ($summary.Current.Name -notlike '*400 B*') { throw 'Overview does not show the 400 B scope' }
+        Invoke-Widget 'OverviewTab'
+        $overview = Wait-Widget 'OverviewList'
+        $items = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+        if ($overview.FindAll([Windows.Automation.TreeScope]::Children, $items).Count -ne 1) {
+            throw 'Expected one overview source for the two sample files'
+        }
+        foreach ($id in 'ReviewSelected','OpenFiles','PreviewFile') {
+            $action = Find-Widget $id
+            if ($action -and !$action.Current.IsOffscreen -and $action.Current.IsEnabled) {
+                throw "Unexpected action available on overview: $id"
+            }
+        }
+        Invoke-Widget 'OverviewMap'
+        $null = Wait-Widget 'MapTotal' '400 B'
+        Write-Output 'PASS read-only overview opens the full 400 B map'
         Invoke-Widget 'MapTab'
         $null = Wait-Widget 'MapTotal' '400 B'
         Write-Output 'PASS packaged file scan and treemap agree on 400 B'
+        function Wait-MapRows([int]$expectedRows) {
+            $list = Wait-Widget 'MapList'
+            $end = [datetime]::UtcNow.AddSeconds(5)
+            do {
+                $rows = $list.FindAll([Windows.Automation.TreeScope]::Children, $items)
+                if ($rows.Count -eq $expectedRows) { return }
+                Start-Sleep -Milliseconds 100
+            } while ([datetime]::UtcNow -lt $end)
+            throw "Expected $expectedRows map rows, found $($rows.Count)"
+        }
+        Wait-MapRows 2
+        $query = (Wait-Widget 'DirectorySearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        $query.SetValue('two')
+        Wait-MapRows 1
+        $null = Wait-Widget 'MapTotal' '400 B'
+        Invoke-Widget 'ClearDirectoryQuery'
+        Wait-MapRows 2
+        if ($query.Current.Value -ne '') { throw 'Directory search was not cleared' }
+        Write-Output 'PASS A2.03 directory search preserves 400 B and clearing restores both rows'
         Invoke-Widget 'NavApps'
         $deadline = [datetime]::UtcNow.AddSeconds(20)
         do {

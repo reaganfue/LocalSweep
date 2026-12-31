@@ -26,7 +26,7 @@ internal sealed record AppEntry(RegistryHive Hive,RegistryView View,string Key,s
 
 internal enum AppOrder { Name, Size, Date, Publisher }
 internal enum AppPresence { Unknown, Present, Missing }
-internal enum AppDispatch { Cancelled, Stale, Settings, Installer, Failed }
+internal enum AppDispatch { Cancelled, Stale, Settings, Installer, Failed, InstallerBusy, InstallerUnknown }
 
 internal sealed record AppInventory(AppEntry[] Items,int Errors=0)
 {
@@ -67,6 +67,8 @@ internal sealed record AppServices(Func<CancellationToken,AppInventory> Read,Fun
     Action<ProcessStartInfo> Launch,RuleRoots Roots)
 {
     internal Func<AppEntry,CancellationToken,bool>? ReserveMsi { get; init; }
+    internal Action<AppEntry>? ReleaseMsi { get; init; }
+    internal Func<bool?> InstallerBusy { get; init; }=static ()=>false;
     internal AppDispatch Uninstall(AppInventory original,AppEntry selected,bool confirmed,CancellationToken token)
     {
         if (!confirmed) return AppDispatch.Cancelled;
@@ -88,7 +90,9 @@ internal sealed record AppServices(Func<CancellationToken,AppInventory> Read,Fun
                 or DllNotFoundException or EntryPointNotFoundException) { name=null; }
             if (name==selected.Name && Path.IsPathFullyQualified(Environment.SystemDirectory))
             {
-                if(ReserveMsi!=null && !ReserveMsi(selected,token)) return AppDispatch.Stale;
+                token.ThrowIfCancellationRequested();
+                bool? busy=InstallerGate.Probe(InstallerBusy);
+                if (busy!=false) return busy==true ? AppDispatch.InstallerBusy : AppDispatch.InstallerUnknown;
                 start=new(Path.Combine(Environment.SystemDirectory,"msiexec.exe")) { UseShellExecute=false };
                 start.ArgumentList.Add("/x");
                 start.ArgumentList.Add(code);
@@ -96,12 +100,32 @@ internal sealed record AppServices(Func<CancellationToken,AppInventory> Read,Fun
             }
         }
         token.ThrowIfCancellationRequested();
-        try { Launch(start); return action; }
-        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException
-            or InvalidOperationException or SecurityException or NotSupportedException)
+        bool reserved=action==AppDispatch.Installer && ReserveMsi!=null;
+        if (reserved && !ReserveMsi!(selected,token)) return AppDispatch.Stale;
+        bool sent=false;
+        try
+        {
+            // The Windows reservation performs a fresh inventory. Recheck
+            // after that work, releasing only our own unsent reservation.
+            if (reserved)
+            {
+                token.ThrowIfCancellationRequested();
+                bool? busy=InstallerGate.Probe(InstallerBusy);
+                if (busy!=false) return busy==true ? AppDispatch.InstallerBusy : AppDispatch.InstallerUnknown;
+            }
+            token.ThrowIfCancellationRequested();
+            RemovalListCache.Shared.Invalidate();
+            token.ThrowIfCancellationRequested();
+            sent=true;
+            Launch(start);
+            return action;
+        }
+        catch (Exception ex) when (sent && ex is (Win32Exception or IOException or UnauthorizedAccessException
+            or InvalidOperationException or SecurityException or NotSupportedException))
         {
             // A failed launch may already have reached Windows. Never retry or fall back here.
             return AppDispatch.Failed;
         }
+        finally { if (reserved && !sent) ReleaseMsi?.Invoke(selected); }
     }
 }

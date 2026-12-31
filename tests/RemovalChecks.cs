@@ -196,6 +196,14 @@ internal static class RemovalChecks
         var badUri=alias with {Registration=registration with {Key="Other"},Command="bad steam://uninstall/00123 /s"};
         check("U15 Steam malformed command claiming same game is not a clean receipt",
             !new RemovalCatalog([item,badUri]).Current(item) && !new RemovalCatalog([badUri]).Absent(item));
+        var quietUri=badUri with {Command="",QuietCommand=badUri.Command};
+        check("R1.1 hidden quiet-only Steam alias blocks selection and false receipt",
+            !new RemovalCatalog([item,quietUri]).Current(item) && !new RemovalCatalog([quietUri]).Absent(item));
+        var otherGame=quietUri with {QuietCommand="steam://uninstall/1234"};
+        var self=item with {QuietCommand=item.Command};
+        check("R1.1 distinct Steam ID and same-row duplicate do not block verified interactive command",
+            new RemovalCatalog([self,otherGame]).Current(self) && new RemovalCatalog([otherGame]).Absent(self) &&
+            RemovalSteam.Parse(self)==(client,proof.Switch) && RemovalSteam.Parse(self with {Command=""})==null);
         check("U15 Steam never offers even an otherwise eligible residue",!RemovalFolder.Allowed(item));
         int sent=0;
         var before=new RemovalCatalog([item]);
@@ -221,6 +229,10 @@ internal static class RemovalChecks
             !Run(runner with {Read=(_,_)=>new([item with {Command="changed"}])}).Removed &&
             !Run(runner with {Read=(_,_)=>new([item,alias])}).Removed && sent==0);
         int reads=0;
+        var held=runner with {Pending=new(),ReadSteam=_=>++reads==1 ? new([quietUri]) : new([],1)};
+        check("R1.1 hidden quiet Steam alias keeps the receipt pending on incomplete recheck",
+            !Run(held).Removed && reads==2 && sent==1 && held.Pending.ContainsKey(item.Key));
+        sent=reads=0;
         var delayed=runner with {ReadSteam=_=>++reads==1 ? before : new([])};
         check("U15 Steam polls while registration remains and sends only once",
             Run(delayed).Removed && sent==1 && reads==2);

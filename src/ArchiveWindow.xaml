@@ -9,11 +9,19 @@
         <TextBlock Text="紀錄與設定" FontSize="24" FontWeight="Bold" DockPanel.Dock="Top" Margin="0,0,0,14"/>
         <TextBlock Name="Notice" DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#855319" AutomationProperties.LiveSetting="Polite"/>
         <Border DockPanel.Dock="Bottom" Padding="14" Margin="0,12,0,0" Style="{StaticResource Card}">
-            <DockPanel>
-                <Button Name="Remove" DockPanel.Dock="Right" Content="移除安裝版…" Click="RemoveClick"/>
-                <Button Name="Update" DockPanel.Dock="Right" Content="檢查更新" Click="UpdateClick" Style="{StaticResource Outline}" Margin="0,0,8,0"/>
-                <TextBlock Name="VersionText" TextWrapping="Wrap" Margin="0,0,10,0"/>
-            </DockPanel>
+            <StackPanel>
+                <TextBlock Name="VersionText" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <DockPanel>
+                    <Button Name="Remove" DockPanel.Dock="Right" Content="移除安裝版…" Click="RemoveClick"/>
+                    <Button Name="ExportRemove" DockPanel.Dock="Right" Content="匯出移除說明" Click="ExportRemoveClick"
+                            ToolTip="只另存產品碼、版本及移除提示的 JSON。不會執行移除。"/>
+                    <Button Name="Update" DockPanel.Dock="Left" Content="檢查更新" Click="UpdateClick" Style="{StaticResource Outline}"/>
+                    <Button Name="ExportUpdate" DockPanel.Dock="Left" Content="匯出更新資訊" Click="ExportUpdateClick"
+                            IsEnabled="False" ToolTip="先檢查更新，即可另存查詢結果 JSON，不會下載安裝檔。"/>
+                    <Button Name="Download" DockPanel.Dock="Left" Content="下載更新…" Click="DownloadClick" Visibility="Collapsed" Style="{StaticResource Outline}"/>
+                    <TextBlock/>
+                </DockPanel>
+            </StackPanel>
         </Border>
         <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.2*"/></Grid.ColumnDefinitions>
@@ -46,7 +54,14 @@
                         <TextBlock Text="操作紀錄" Style="{StaticResource Headline}"/>
                     </DockPanel>
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,7,0,10" TextWrapping="Wrap"
-                        Text="歷史僅供查閱，無法據此復原。請在關閉程式前使用本次批次的復原功能。"/>
+                        Text="歷史僅供查閱，無法據此復原。匯出目前範圍內的所有紀錄，含本次未保存的紀錄與完整路徑。"/>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="最近"/>
+                        <TextBox Name="HistoryLimit" Width="54" Padding="6,4" Margin="6,0" AutomationProperties.Name="最近紀錄筆數，1 至 200" IsEnabled="False"/>
+                        <TextBlock Text="筆（1–200）"/>
+                        <CheckBox Name="AllHistory" Content="全部" Margin="10,0" VerticalAlignment="Center" IsEnabled="False"/>
+                        <TextBlock Name="HistoryCount" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
                     <ComboBox Name="History" DockPanel.Dock="Top" Height="34" DisplayMemberPath="Caption" SelectionChanged="ShowRecord" AutomationProperties.Name="選取歷史紀錄"/>
                     <TextBox Name="Detail" Margin="0,10,0,0" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="#F3F7FD" Padding="10" AutomationProperties.Name="完整紀錄"/>
                 </DockPanel>

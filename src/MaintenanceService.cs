@@ -43,10 +43,18 @@ internal static partial class MaintenanceService
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    internal static MaintenancePreview Preview() => ReadPreview(false);
-    internal static MaintenancePreview WindowPreview() => ReadPreview(true);
+    internal static MaintenancePreview Preview() => Report(WindowPreview());
 
-    private static MaintenancePreview ReadPreview(bool forWindow)
+    // Derive CLI restrictions from the same raw sample. The window may still request elevation per item.
+    internal static MaintenancePreview Report(MaintenancePreview data) => data with
+    {
+        Items=data.Items.Select(item=>item with
+        {
+            Blocked=Restriction(item,true,data.Administrator,data.ExternalPower)
+        }).ToArray()
+    };
+
+    internal static MaintenancePreview WindowPreview()
     {
         var warnings=new HashSet<string>();
         var drives=StatusSampler.Drives(warnings,CancellationToken.None);
@@ -78,7 +86,7 @@ internal static partial class MaintenanceService
         items.Add(new("sfc","SFC 系統檔案檢查","掃描並自動修復受保護的 Windows 檔案，可能耗時數十分鐘。請先儲存工作，完成後查看 CBS 記錄。",
             "sfc.exe /scannow",true,true));
         return new(DateTimeOffset.Now,admin,power,Environment.TickCount64/1000,memory.Total,memory.Available,
-            drives,warnings.ToArray(),items.Select(i=>i with { Blocked=Restriction(i,true,admin || forWindow,power) }).ToArray());
+            drives,warnings.ToArray(),items.ToArray());
     }
 
     internal static string? WindowRestriction(MaintenanceItem item,bool allowChanges,MaintenancePreview data)

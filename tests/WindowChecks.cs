@@ -110,6 +110,78 @@ internal static class WindowChecks
                         if (window.FindName(name) is not FrameworkElement { IsVisible:true }) missing.Add(name);
                     Require(missing.Count==0,"D8 A9 L10 visible entries"+
                         (missing.Count>0 ? ", missing "+string.Join(",",missing) : ""));
+                    if (Environment.GetCommandLineArgs().Contains("--project-ui-only"))
+                    {
+                        await ProjectGroupChecks.Window(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--sizes-ui-only"))
+                    {
+                        await InstallationSizeChecks.Window(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--removal-ui-only"))
+                    {
+                        await RemovalWindowChecks.Run(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--diagnosis-ui-only"))
+                    {
+                        await DiagnosisChecks.Window(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--packages-only"))
+                    {
+                        await PackageCacheChecks.Run(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--ai-ui-only"))
+                    {
+                        await AiReleaseWindowChecks.Run(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--retained-only"))
+                    {
+                        await RetainedRuleChecks.Run(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--patterns-only"))
+                    {
+                        await ExclusionPatternChecks.Run(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--status-only"))
+                    {
+                        await StatusSettingsChecks.Run((name,result)=>Require(result,name),Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--projects-only"))
+                    {
+                        await DefaultProjectChecks.Run(Require,Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--reports-only"))
+                    {
+                        await Phase18Checks.Windows((name,result)=>Require(result,name),Save);
+                        ok=true;
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--elevation-only"))
+                    {
+                        await SystemCleanupElevationChecks.Windows((name,result)=>Require(result,name),Save);
+                        ok=true;
+                        return;
+                    }
                     if (Environment.GetCommandLineArgs().Contains("--files-only"))
                     {
                         await FilesWindowChecks.Run(Require,Click,Save);
@@ -578,6 +650,16 @@ internal static class WindowChecks
                     await FilesWindowChecks.Run(Require,Click,Save);
                     await MaintenanceChecks.RunWindows((name,result)=>Require(result,name),Save);
                     await Phase18Checks.Windows((name,result)=>Require(result,name),Save);
+                    await DefaultProjectChecks.Run(Require,Save);
+                    await ExclusionPatternChecks.Run(Require,Save);
+                    await RetainedRuleChecks.Run(Require,Save);
+                    await ProjectGroupChecks.Window(Require,Save);
+                    await InstallationSizeChecks.Window(Require,Save);
+                    await RemovalWindowChecks.Run(Require,Save);
+                    await DiagnosisChecks.Window(Require,Save);
+                    await AiReleaseWindowChecks.Run(Require,Save);
+                    await PackageCacheChecks.Run(Require,Save);
+                    await SystemCleanupElevationChecks.Windows((name,result)=>Require(result,name),Save);
                     await AppsChecks.Window(Require,Click,Save);
                     ok=true;
                 }

@@ -29,17 +29,35 @@ internal static partial class ProtectedPaths
         "id_rsa", "id_ed25519", "id_ecdsa", "wallet.dat"
     };
 
-    internal static bool IsSensitiveTree(string path)
+    internal static bool IsSensitiveTree(string path) =>
+        SensitiveLocation(path) || path.Split('\\').Any(Trees.Contains);
+
+    private static bool SensitiveLocation(string path)
     {
-        if(NoRead(path) || InventoryOnly(path) || Scanner.Within(path,AppContext.BaseDirectory) ||
-            path.Split('\\').Any(Trees.Contains)) return true;
+        if(NoRead(path) || InventoryOnly(path) || Scanner.Within(path,AppContext.BaseDirectory)) return true;
         string bounded=path+"\\";
         return ProtectedSegments.Any(part=>bounded.Contains(part,StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static bool Contains(string path,Rule rule)
+    // Only the WindowsApps parent of this exact Store package is exempt. Check
+    // session rules and protected segments against the actual, unmodified path.
+    internal static Func<string,bool>? PackageInventoryBlocker(RemovalItem package)
     {
-        if (IsSensitiveTree(path) || path.AsSpan(3).Contains(':')) return true;
+        if(!RemovalPackages.Valid(package) || RemovalFolder.Normalize(package.Path)!=package.Path ||
+            Scanner.Within(AppContext.BaseDirectory,package.Path)) return null;
+        string parent=Path.GetDirectoryName(package.Path)!;
+        if(IsSensitiveTree(Path.GetDirectoryName(parent)!)) return null;
+        var rule=new Rule(parent,"","");
+        return path=>!Scanner.Within(path,package.Path) || RemovalFolder.Normalize(path)!=path ||
+            SensitiveLocation(path) || path[(parent.Length+1)..].Split('\\').Any(Trees.Contains) ||
+            SensitiveEntry(path,rule);
+    }
+
+    internal static bool Contains(string path,Rule rule) => IsSensitiveTree(path) || SensitiveEntry(path,rule);
+
+    private static bool SensitiveEntry(string path,Rule rule)
+    {
+        if (path.AsSpan(3).Contains(':')) return true;
         if (Path.GetExtension(path).ToLowerInvariant() is ".pfx" or ".p12" or ".pem" or ".key" or ".kdbx") return true;
         // Only compare profile data names relative to the matched cache. A parent project
         // may itself have a perfectly ordinary name such as "History".

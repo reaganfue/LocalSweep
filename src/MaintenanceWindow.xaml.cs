@@ -14,9 +14,13 @@ public partial class MaintenanceWindow : Window
     private readonly List<MaintenanceResult> results=new();
     internal IReadOnlyList<MaintenanceResult> CompletedResults => results.AsReadOnly();
     private MaintenancePreview? preview;
+    private MaintenancePreview? report;
+    internal Action<Window,object> SaveReport {get;init;}=ArchiveWindow.SaveJson;
     private CancellationTokenSource? running;
     private bool closed,loading;
     private bool caches;
+    private DiagnosisReport? diagnosis;
+    internal Func<string,CancellationToken,Task<MaintenanceResult>>? DiagnosticRead {get;init;}
     // WPF tracks selected records by hash. Keep mutable checks out of the record.
     private readonly HashSet<string> checkedIds=new(StringComparer.Ordinal);
     internal Exclusions? CacheExclusions { get; init; }
@@ -39,6 +43,11 @@ public partial class MaintenanceWindow : Window
     }
 
     private void RefreshClick(object sender,RoutedEventArgs e) => Reload();
+    private void ExportOptimizeClick(object sender,RoutedEventArgs e)
+    {
+        if(!caches && !loading && running==null && report!=null)
+            SaveReport(this,CommandRouter.Envelope("optimize",report));
+    }
     private void CacheModeClick(object sender,RoutedEventArgs e)
     {
         if (running!=null || loading) return;
@@ -46,7 +55,68 @@ public partial class MaintenanceWindow : Window
         CacheOptions.Content=caches ? "返回系統維護" : "進階快取";
         Reload();
     }
-    private void SelectionChanged(object sender,SelectionChangedEventArgs e) => ShowSelection();
+    private void SelectionChanged(object sender,SelectionChangedEventArgs e)=>BackToTasksClick(sender,e);
+    private void BackToTasksClick(object sender,RoutedEventArgs e)
+    {
+        if(running!=null || loading || closed) return;
+        HideDiagnosis();
+        ShowSelection();
+    }
+
+    private void HideDiagnosis()
+    {
+        diagnosis=null;
+        DiagnosisPanel.Visibility=Visibility.Collapsed;
+        TaskDetails.Visibility=Visibility.Visible;
+    }
+
+    private void ExportDiagnosisClick(object sender,RoutedEventArgs e)
+    {
+        if(running==null && !loading && diagnosis!=null)
+            SaveReport(this,CommandRouter.Envelope("optimize",diagnosis));
+    }
+
+    private async void DiagnoseClick(object sender,RoutedEventArgs e)
+    {
+        if(caches || running!=null || loading || closed || preview==null) return;
+        using var stop=new CancellationTokenSource();
+        running=stop;
+        HideDiagnosis();
+        Tasks.IsEnabled=Refresh.IsEnabled=CacheOptions.IsEnabled=ExportOptimize.IsEnabled=Diagnose.IsEnabled=false;
+        RunBatch.Visibility=Execute.Visibility=Storage.Visibility=Visibility.Collapsed;
+        Cancel.Visibility=Visibility.Visible;
+        Cancel.Content="取消診斷";
+        Cancel.IsEnabled=true;
+        try
+        {
+            var summary=await MaintenanceDiagnosis.RunAsync(stop.Token,DiagnosticRead,status=>State.Text=status);
+            if(closed) return;
+            diagnosis=summary;
+            foreach(var item in summary.Checks.Where(x=>x.State!="Skipped"))
+                results.Add(new(item.Id,item.State,null,item.Detail));
+            string detail=string.Join("\n\n",summary.Checks.Select(item=>
+                item.Name+"　·　"+MaintenanceDiagnosis.Label(item)+"\n"+item.Detail));
+            DiagnosisSummary.Text=summary.Summary;
+            DiagnosisSummary.Foreground=summary.Attention>0 || summary.Incomplete>0 ?
+                System.Windows.Media.Brushes.SaddleBrown : System.Windows.Media.Brushes.DarkSlateGray;
+            DiagnosisText.Text=detail;
+            DiagnosisText.ScrollToHome();
+            History.Text=$"{summary.CheckedAt:HH:mm:ss}  一鍵診斷 · {summary.Summary}\n{detail}"+
+                (History.Text.StartsWith("尚未執行") ? "" : "\n\n"+History.Text);
+            History.ScrollToHome();
+            TaskDetails.Visibility=Visibility.Collapsed;
+            DiagnosisPanel.Visibility=Visibility.Visible;
+            State.Text="僅執行唯讀診斷，未變更系統。"+(checkedIds.Count>0 ? "原勾選項目未執行。" : "");
+        }
+        finally
+        {
+            running=null;
+            Cancel.Visibility=Visibility.Collapsed;
+            Tasks.IsEnabled=Refresh.IsEnabled=CacheOptions.IsEnabled=Diagnose.IsEnabled=true;
+            ExportOptimize.IsEnabled=report!=null;
+            if(diagnosis==null) ShowSelection();
+        }
+    }
     private void CloseClick(object sender,RoutedEventArgs e) => Close();
     private void StorageClick(object sender,RoutedEventArgs e)
     {
@@ -66,6 +136,14 @@ public partial class MaintenanceWindow : Window
     {
         if (loading || running!=null) return;
         loading=true;
+        HideDiagnosis();
+        preview=null;
+        Diagnose.IsEnabled=false;
+        Diagnose.Visibility=caches ? Visibility.Collapsed : Visibility.Visible;
+        report=null;
+        ExportOptimize.IsEnabled=false;
+        ExportOptimize.Visibility=caches ? Visibility.Collapsed : Visibility.Visible;
+        ExportOptimize.ToolTip="請等候環境讀取完成。";
         checkedIds.Clear();
         CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=Execute.IsEnabled=RunBatch.IsEnabled=false;
         var previous=(Tasks.SelectedItem as MaintenanceItem)?.Id;
@@ -76,7 +154,7 @@ public partial class MaintenanceWindow : Window
             if (closed) return;
             preview=data;
             Summary.Text=caches ? "僅限單項。快取不會移至資源回收筒，每次清除都需要確認。" :
-                allowChanges ? "點選查看單項，或勾選多項依序執行。進階工作逐項授權。" : "唯讀模式僅提供目前權限可用的診斷。";
+                "一鍵檢查磁碟、啟動項和離線更新，不會變更系統。";
             Conditions.Text=(allowChanges ? "標準模式" : "唯讀模式")+"   ·   "+
                 (data.Administrator ? "系統管理員" : "一般權限")+"   ·   "+
                 (data.ExternalPower switch { true=>"外接電源",false=>"電池供電",_=>"電源不明" })+
@@ -93,6 +171,7 @@ public partial class MaintenanceWindow : Window
             Tasks.ItemsSource=view;
             if(!caches) Tasks.SelectedItem=items.FirstOrDefault(i=>i.Id==previous) ?? items.FirstOrDefault();
             if(Tasks.SelectedItem!=null) Tasks.ScrollIntoView(Tasks.SelectedItem);
+            if(!caches) report=MaintenanceService.Report(data);
         }
         catch (Exception ex)
         {
@@ -105,6 +184,10 @@ public partial class MaintenanceWindow : Window
         finally
         {
             loading=false;
+            Diagnose.IsEnabled=report!=null;
+            ExportOptimize.IsEnabled=report!=null;
+            ExportOptimize.ToolTip=report==null ? "請重新整理以取得可用的維護計畫。" :
+                "另存此次環境與計畫。依目前權限列出限制，視窗可另外要求單項授權。不含進階快取與執行結果。";
             CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=true;
             ShowSelection();
         }
@@ -127,6 +210,7 @@ public partial class MaintenanceWindow : Window
     {
         if(sender is CheckBox {DataContext:MaintenanceItem item} box && item.CanBatch && !caches && !loading && running==null)
         {
+            HideDiagnosis();
             if(box.IsChecked==true) checkedIds.Add(item.Id);
             else checkedIds.Remove(item.Id);
             Tasks.SelectedItem=item;
@@ -184,7 +268,7 @@ public partial class MaintenanceWindow : Window
 
     private async void RunClick(object sender,RoutedEventArgs e)
     {
-        if (running!=null || loading || CheckedTasks().Length>0 || Tasks.SelectedIndex<0 ||
+        if (diagnosis!=null || running!=null || loading || CheckedTasks().Length>0 || Tasks.SelectedIndex<0 ||
             Tasks.SelectedItem is not MaintenanceItem item || !Tasks.Items.Contains(item) ||
             caches!=OwnerCache.IsOwner(item.Id) || Blocked(item)!=null) return;
         bool elevate=item.Admin && preview?.Administrator==false;
@@ -199,7 +283,7 @@ public partial class MaintenanceWindow : Window
 
     private async void BatchClick(object sender,RoutedEventArgs e)
     {
-        if (running!=null || loading || caches) return;
+        if (diagnosis!=null || running!=null || loading || caches) return;
         var batch=CheckedTasks();
         if(batch.Length==0 || batch.Any(i=>Blocked(i)!=null)) return;
         string message=string.Join("\n\n",batch.Select(i=>i.Name+" · "+i.Requirements+"\n"+i.Impact))+
@@ -216,7 +300,7 @@ public partial class MaintenanceWindow : Window
         running=source;
         Storage.Visibility=Visibility.Collapsed;
         RunBatch.Visibility=Visibility.Collapsed;
-        Execute.IsEnabled=CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=false;
+        Diagnose.IsEnabled=ExportOptimize.IsEnabled=Execute.IsEnabled=CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=false;
         Cancel.Visibility=Visibility.Visible;
         Cancel.IsEnabled=true;
         Cancel.Content=batch ? "停止批次" : plan[0].Admin || plan[0].Changes ? "停止等待" : "取消診斷";
@@ -252,6 +336,7 @@ public partial class MaintenanceWindow : Window
         finally
         {
             running=null;
+            Diagnose.IsEnabled=ExportOptimize.IsEnabled=report!=null;
             Cancel.Visibility=Visibility.Collapsed;
             CacheOptions.IsEnabled=Refresh.IsEnabled=Tasks.IsEnabled=true;
             if(batch)

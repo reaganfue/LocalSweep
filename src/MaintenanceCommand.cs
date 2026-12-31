@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -19,17 +20,23 @@ internal static class MaintenanceCommand
 
     private const string Health="""
         $disks=@(Storage\Get-PhysicalDisk)
-        if (!$disks.Count) { throw 'no disks' }
-        $ok=$warn=$bad=$unknown=0
-        foreach ($disk in $disks) {
-            switch ([string]$disk.HealthStatus) {
-                'Healthy' { $ok++ }
-                'Warning' { $warn++ }
-                'Unhealthy' { $bad++ }
-                default { $unknown++ }
+        $rows=foreach ($disk in $disks) {
+            $id=$name=''
+            $status='Unknown'
+            if ($null -ne $disk.PSObject.Properties['DeviceId']) { $id=[string]$disk.DeviceId }
+            if ($id -cnotmatch '\A[0-9]+\z') { $id='' }
+            if ($null -ne $disk.PSObject.Properties['HealthStatus']) {
+                switch -CaseSensitive ([string]$disk.HealthStatus) {
+                    'Healthy' { $status='Healthy' }
+                    'Warning' { $status='Warning' }
+                    'Unhealthy' { $status='Unhealthy' }
+                }
             }
+            if ($null -ne $disk.PSObject.Properties['FriendlyName']) { $name=[string]$disk.FriendlyName }
+            $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($name))
+            '{0},{1},{2}' -f $id,$status,$encoded
         }
-        [Console]::WriteLine(('disk-health:{0}:{1}:{2}:{3}:{4}' -f $disks.Count,$ok,$warn,$bad,$unknown))
+        [Console]::WriteLine('disk-list:'+$disks.Count+':'+($rows -join '|'))
         """;
 
     private const string Update="""
@@ -139,10 +146,63 @@ internal static class MaintenanceCommand
         }
         return info;
     }
+    private static readonly Encoding StrictUtf8=new UTF8Encoding(false,true);
+
+    private static string? DiskName(string encoded)
+    {
+        try
+        {
+            var bytes=Convert.FromBase64String(encoded);
+            if(Convert.ToBase64String(bytes)!=encoded) return null;
+            string name=StrictUtf8.GetString(bytes);
+            foreach(var rune in name.EnumerateRunes())
+                if(Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or
+                    UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return null;
+            return name;
+        }
+        catch(Exception ex) when(ex is FormatException or DecoderFallbackException) { return null; }
+    }
+
+    private static MaintenanceResult DiskList(string[] parts)
+    {
+        const string id="disk-health";
+        static MaintenanceResult Invalid()=>new(id,"Unknown",0,"無法核對完整的磁碟清單、裝置編號或狀態，請在 Windows 中確認磁碟健康狀態。");
+        if(parts is not ["disk-list",var count,var rows] || rows.Length==0) return Invalid();
+        var records=rows.Split('|');
+        if(records.Length.ToString(CultureInfo.InvariantCulture)!=count) return Invalid();
+        var devices=new HashSet<uint>();
+        var lines=new List<string>();
+        int healthy=0,warning=0,unhealthy=0,unknown=0;
+        foreach(string row in records)
+        {
+            if(row.Split(',') is not [var number,var status,var encoded] ||
+                !number.All(char.IsAsciiDigit) ||
+                !uint.TryParse(number,NumberStyles.None,CultureInfo.InvariantCulture,out uint device) ||
+                !devices.Add(device) || DiskName(encoded) is not {} name) return Invalid();
+            string state;
+            switch(status)
+            {
+                case "Healthy": healthy++; state="健康"; break;
+                case "Warning": warning++; state="警告"; break;
+                case "Unhealthy": unhealthy++; state="異常"; break;
+                case "Unknown": unknown++; state="未知"; break;
+                default: return Invalid();
+            }
+            lines.Add($"磁碟 {device} · {state}"+(string.IsNullOrWhiteSpace(name) ? "" : $"（{name}）"));
+        }
+        if(warning!=0 || unhealthy!=0)
+            lines.Add("請先備份警告或異常磁碟的重要資料，再用原廠工具檢查。僅憑 Windows 回報的健康狀態無法判定故障原因。");
+        if(unknown!=0) lines.Add("部分磁碟的健康狀態未知，請在 Windows 中核對。");
+        // The lab receipt contains aggregate counts only, even when the display lists devices.
+        string evidence=FormattableString.Invariant($"disk-health:{count}:{healthy}:{warning}:{unhealthy}:{unknown}");
+        return new(id,unknown!=0 ? "Unknown" : "Completed",0,string.Join(Environment.NewLine,lines),evidence);
+    }
+
     internal static MaintenanceResult Parse(string id,string receipt)
     {
         if(id==DeliveryCache.Id) return DeliveryCache.Parse(receipt);
         var parts=receipt.Split(':');
+        if(id=="disk-health" && parts[0]=="disk-list") return DiskList(parts);
         if(id=="delivery")
         {
             MaintenanceResult Unknown()=>new(id,"Unknown",0,"無法完整讀取傳遞最佳化狀態，請在 Windows 儲存空間檢查。");

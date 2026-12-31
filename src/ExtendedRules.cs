@@ -9,10 +9,16 @@ internal sealed record ExtendedTarget(string Path,string Category,string Reason,
 {
     internal long? InventoryBytes {get;init;}
     internal string? Cost {get;init;}
+    internal SystemCleanupTarget? SystemItem {get;init;}
 }
 
 internal readonly record struct ExtendedOptions(bool Shaders=false,bool Packages=false,bool AI=false,
-    bool Electron=false,bool Nvidia=false,bool VirtualDisks=false,bool Unity=false);
+    bool Electron=false,bool Nvidia=false,bool VirtualDisks=false,bool Unity=false)
+{
+    internal Exclusions? Excluded {get;init;}
+    internal bool Overlaps(string root)=>Excluded?.Matches(root)==true || Excluded?.ContainsDescendant(root)==true ||
+        ProtectedPaths.NoRead(root) || ProtectedPaths.NoReadRoots.Any(p=>Scanner.Within(p,root));
+}
 
 internal static partial class ExtendedRules
 {
@@ -21,7 +27,7 @@ internal static partial class ExtendedRules
     private const string SystemCategory="系統";
     private const string MediaCategory="遊戲媒體";
     private const string Shared="共用儲存區、工具管理的資料或尚未完成的工作，請透過原程式管理。";
-    private const string Elevated="需以系統管理員身分重新掃描。";
+    private const string Elevated="請選取這一列，再按「管理員回收此項」。只授權本項，仍須核對並確認。";
 
     internal static bool Administrator()
     {
@@ -180,6 +186,21 @@ internal static partial class ExtendedRules
                 }
             }
         }
+        // TEMP is a hint, never a new scan root. Do not stat it or let its
+        // value shadow a real rule, even if it names an existing target.
+        if (RedirectedTemp(roots) is {} redirected && !options.Overlaps(redirected) && seen.Add(redirected))
+            yield return new(redirected,"使用者","TEMP 設定",true,()=>false,
+                "TEMP 已重導。僅顯示設定路徑，不因此掃描或回收該處的檔案。"){Cost="僅查看"};
+    }
+
+    private static string? RedirectedTemp(RuleRoots roots)
+    {
+        if (roots.UserTemp is not {Length:>3} input) return null;
+        var paths=new Exclusions();
+        if(paths.Add(input)!=null) return null;
+        string path=paths.Entries[0];
+        return path.Length<=3 || ProtectedPaths.IsSensitiveTree(path) ||
+            path.Equals(Path.Combine(roots.Local,"Temp"),Ignore) ? null : path;
     }
 
     // Stop at the affected directory on a read error. Never infer absence of a
@@ -252,8 +273,43 @@ internal static partial class ExtendedRules
         (File.GetAttributes(path)&(FileInventory.Skip|FileAttributes.Directory))==FileAttributes.Directory &&
         !(syncFolder??ProtectedPaths.SyncFolder)(path);
 
+    // Only after applying the caller's protections may the helper consult its
+    // own known folders. The wire path never supplies a rule or a scope root.
+    internal static ScopeProof? RevalidateSystem(SystemCleanupTarget original,RuleRoots roots,
+        Exclusions excluded,bool administrator,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(!administrator || !original.Eligible(excluded)) return null;
+        string path=original.Path;
+        ExtendedTarget? current;
+        if(original.Tree!=null)
+        {
+            current=NvidiaTasks(roots,token,original).SingleOrDefault();
+        }
+        else
+        {
+            var file=new FileInfo(path);
+            var rules=Catalog(roots,true,false,token,default,path);
+            if(Scanner.Match(file,rules) is not {Group:SystemCategory,Access:RuleAccess.Confirm} rule ||
+                rule.Id!=original.Rule || rule.Root!=original.Root || !Folder(rule.Root) ||
+                file.DirectoryName is not {} folder || !Folder(folder) ||
+                FileIdentity.Read(folder,directory:true)!=original.Parent ||
+                FileIdentity.Inspect(path) is not {} stamp || stamp.Identity!=original.Identity ||
+                stamp.Created!=original.Created || stamp.Modified!=original.Modified ||
+                stamp.Attributes!=original.Attributes || stamp.Size!=original.Size || Personal(file) ||
+                !ExtraName(file,rule) || !Scanner.Old(stamp.Created,stamp.Modified,DateTime.UtcNow,rule.MinDays)) return null;
+            bool ready=rule.Id!="extra.wer" || InactiveReport(ReportRoot(path,rule),rule,token);
+            current=FileTarget(file,rule,original.Parent,new(),ready,new(),_=>throw new InvalidOperationException(),true);
+        }
+        if(current is not {Category:SystemCategory,Hold:null} || current.Path!=path) return null;
+        var spec=new TargetSpec(path,current.Category,current.Reason,current.Directory,current.StillValid,ReviewKind.Storage);
+        var proof=ScopeProof.Capture(spec,excluded,token);
+        return proof.MatchesSystemItem(original) ? proof : null;
+    }
+
     private static ExtendedTarget FileTarget(FileInfo file,Rule rule,FileIdentity parent,UsageGuard usage,bool reportReady,
-        Dictionary<string,(FileIdentity Parent,DateTime Written)> ownChanges,Func<bool,AppInventory> installed)
+        Dictionary<string,(FileIdentity Parent,DateTime Written)> ownChanges,Func<bool,AppInventory> installed,
+        bool verifiedAdministrator=false)
     {
         string path=file.FullName;
         string folder=file.DirectoryName!;
@@ -266,8 +322,8 @@ internal static partial class ExtendedRules
         {
             try
             {
-                if (rule.Group==SystemCategory && !Administrator()) return Elevated;
                 if (item.Identity==null || (file.Attributes&FileAttributes.ReadOnly)!=0) return Unknown;
+                if (rule.Group==SystemCategory && !verifiedAdministrator && !Administrator()) return Elevated;
                 if (rule.Id=="extra.wer" && (!reportReady ||
                     recheck && !InactiveReport(ReportRoot(path,rule),rule,CancellationToken.None,ownChanges)))
                     return "同份錯誤報告仍有新檔案、使用中或無法完整核對，已保留。";
@@ -296,8 +352,10 @@ internal static partial class ExtendedRules
                 "extra.Poetry artifacts" or "extra.Poetry cache" or "extra.pyenv"=>"須下載",
             _=>null
         };
+        SystemCleanupTarget? systemItem=hold==Elevated && item.Identity is {} identity ?
+            new(path,rule.Id,rule.Root,parent,identity,item.Size,item.Created,item.Modified,file.Attributes,null) : null;
         return new(path,rule.Group,rule.Category+"。"+rule.Reason,false,
             ()=>hold==null && Block(new UsageGuard(),true)==null,hold,rule.Id=="extra.wer" ? RememberParent : null)
-            {Cost=cost};
+            {Cost=cost,SystemItem=systemItem};
     }
 }
