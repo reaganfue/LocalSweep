@@ -32,6 +32,8 @@
             <StackPanel>
                 <TextBlock Text="即時狀態" FontSize="23" FontWeight="Bold"/>
                 <TextBlock x:Name="Timestamp" Style="{StaticResource Caption}" Text="正在取樣…"/>
+                <TextBlock x:Name="StaleNotice" Visibility="Collapsed" Foreground="#93520F"
+                           FontWeight="SemiBold" TextWrapping="Wrap"/>
             </StackPanel>
         </DockPanel>
         <ScrollViewer DockPanel.Dock="Bottom" MaxHeight="92" VerticalScrollBarVisibility="Auto" Margin="6,6,6,0">
@@ -137,7 +139,8 @@
                     <StackPanel>
                         <DockPanel>
                             <TextBlock x:Name="Processes" Style="{StaticResource Headline}" Text="程序"/>
-                            <TextBlock Text="依 CPU 排序 · 每個邏輯處理器為 100%" Style="{StaticResource Caption}" HorizontalAlignment="Right"/>
+                            <TextBlock x:Name="ProcessBasis" Text="依 CPU 排序 · 每個邏輯處理器為 100% · 記憶體為總工作集（含共用）"
+                                       Style="{StaticResource Caption}" HorizontalAlignment="Right" TextWrapping="Wrap"/>
                         </DockPanel>
                         <ItemsControl x:Name="TopProcesses" Margin="0,6,0,0">
                             <ItemsControl.ItemTemplate>

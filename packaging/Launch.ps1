@@ -4,12 +4,22 @@ $ErrorActionPreference='Stop'
 
 $artifacts=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts'
 $ready=Join-Path $artifacts 'ux-ready'
+$status01=Join-Path $artifacts 'build-status01'
+$status01Digest='3F0CC0E349FF3C25DFCF3CA985BAEEA03B5C931BD3B62EF36137546F1632AE1C'
+$h101=Join-Path $artifacts 'build-h101'
+$h101Digest='CE9333C0AA076D308771CBAB4512F0B1F61AE5A476A1665308638A7804013105'
 $rp02=Join-Path $artifacts 'build-rp02'
 $rp02Digest='BDDF109CED9C85B216ABAE749F8F9F14F783C8C5A2B8183C670A2C397C9EE288'
 $parity=Join-Path $artifacts 'build-parity01'
 $parityDigest='ACFF4F4D8764A002CE71729AB318D00253D96DF5BD28FC07EDD1754B4DC50B7C'
 $guiDigest='A9AEE756455FC0BB9405491B22BB0340AFFF1C53F48C7AD5CC559D05DE513E89'
-if (Test-Path -LiteralPath $rp02) {
+if (Test-Path -LiteralPath $status01) {
+    $build=$status01
+    $digest=$status01Digest
+} elseif (Test-Path -LiteralPath $h101) {
+    $build=$h101
+    $digest=$h101Digest
+} elseif (Test-Path -LiteralPath $rp02) {
     $build=$rp02
     $digest=$rp02Digest
 } elseif (Test-Path -LiteralPath $parity) {
@@ -28,6 +38,8 @@ if (Test-Path -LiteralPath $rp02) {
         $guiDigest
         $parityDigest
         $rp02Digest
+        $h101Digest
+        $status01Digest
     )
 }
 # Do not try another build if the selected one is incomplete or changed.

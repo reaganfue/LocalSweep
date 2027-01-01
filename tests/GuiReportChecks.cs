@@ -106,6 +106,75 @@ internal static class GuiReportChecks
         }
         finally {archive.Close();}
 
+        var folder=Directory.CreateDirectory(Path.Combine(sample,"history-details")).FullName;
+        var events=new LocalArchive(folder);
+        EventItem Item(string path,string status)=>new(path,10,status,"說明 "+path);
+        var recycled=new OperationEvent(start.AddMinutes(4),"回收",@"C:\",[
+            Item("done.tmp","已回收"),Item("handled.tmp","已回收 · 已處理"),Item("skip.tmp","已略過"),
+            Item("failed.tmp","失敗"),Item("unknown.tmp","結果不明"),Item("pending.tmp","未執行"),
+            Item("old.tmp","舊版狀態"),Item("other.tmp","已回收")]) {MovedBytes=30};
+        LocalArchive.Export(Path.Combine(folder,"operation-saved.json"),recycled);
+        File.WriteAllText(Path.Combine(folder,"operation-broken.json"),"{");
+        var restored=new OperationEvent(start.AddMinutes(3),"復原",@"C:\",
+            [Item("one","已復原"),Item("two","已復原"),Item("three","已復原"),Item("four","已略過"),Item("five","失敗")]);
+        events.Record(restored);
+        events.Record(new(start.AddMinutes(2),"系統維護","本機",[Item("disk","Completed")]));
+        events.Record(new(start.AddMinutes(1),"回收",@"D:\",Enumerable.Range(1,500)
+            .Select(i=>Item($"file-{i}",i is 1 or 250 or 500 ? "失敗" : "已回收")).ToArray()));
+        events.Record(new(start,"回收",@"C:\",[Item("clean.tmp","已回收")]));
+        var details=new ArchiveWindow(events,[],false){SaveReport=Capture};
+        try
+        {
+            details.Show();
+            while(!details.Export.IsEnabled) await Task.Delay(15,timeout.Token);
+            var filter=details.FindName("ReviewOnly") as CheckBox;
+            var summary=details.FindName("ResultSummary") as TextBlock;
+            Expect("H1.1 unreadable record separate",details.HistoryCount.Text.Contains("5 次操作") &&
+                details.HistoryCount.Text.Contains("515 項") && details.HistoryCount.Text.Contains("無法讀取 1 筆"));
+            details.HistoryLimit.Text="2";
+            Expect("H1.1 two events, thirteen items",details.HistoryCount.Text.Contains("2 次操作") &&
+                details.HistoryCount.Text.Contains("13 項") && !details.HistoryCount.Text.Contains("無法讀取"));
+            Expect("H1.2 recycle counts including legacy",summary is {IsVisible:true} &&
+                new[]{"成功 3","略過 1","失敗 1","結果不明 1","未執行 1","未分類 1"}.All(summary.Text.Contains) &&
+                details.Detail.Text.Contains("30 B") && details.Detail.Text.Contains("old.tmp"));
+            Expect("H1.3 default full detail",filter is {IsVisible:true,IsEnabled:true,IsChecked:false});
+            if(filter!=null && summary!=null)
+            {
+                filter.IsChecked=true;
+                Expect("H1.3 only actionable rows and full counts",new[]{"failed.tmp","unknown.tmp","pending.tmp"}.All(details.Detail.Text.Contains) &&
+                    !new[]{"done.tmp","handled.tmp","skip.tmp","old.tmp","other.tmp"}.Any(details.Detail.Text.Contains) &&
+                    summary.Text.Contains("成功 3") && details.Detail.Text.Contains("說明 pending.tmp"));
+                Expect("H1.3 complete scoped JSON while filtered",JsonElement.DeepEquals(ReadBack(details.Export),
+                    JsonSerializer.SerializeToElement(new[]{recycled,restored})));
+                details.History.SelectedIndex=1;
+                Expect("H1.2 restore counts and reset",filter.IsChecked==false && summary.Text.Contains("成功 3") &&
+                    summary.Text.Contains("略過 1") && summary.Text.Contains("失敗 1") && details.Detail.Text.Contains("舊紀錄未提供實測容量"));
+                filter.IsChecked=true;
+                Expect("H1.3 restore issues",details.Detail.Text.Contains("five") && !details.Detail.Text.Contains("one"));
+                details.AllHistory.IsChecked=true;
+                details.History.SelectedIndex=2;
+                Expect("H1.2 unrelated event unclassified",!filter.IsVisible && !summary.IsVisible && details.Detail.Text.Contains("Completed"));
+                details.History.SelectedIndex=3;
+                filter.IsChecked=true;
+                Expect("H1.3 three failures in 500",summary.Text.Contains("成功 497") && summary.Text.Contains("失敗 3") &&
+                    details.Detail.Text.Split("說明 ").Length==4 && new[]{"file-1\n","file-250\n","file-500\n"}.All(details.Detail.Text.Contains));
+                save("historyReview",details);
+                filter.IsChecked=false;
+                Expect("H1.3 return to 500 rows",details.Detail.Text.Split("說明 ").Length==501);
+                details.History.SelectedIndex=4;
+                filter.IsChecked=true;
+                Expect("H1.3 no matches",details.Detail.Text.Contains("沒有需核對的項目") && !details.Detail.Text.Contains("clean.tmp"));
+                details.History.SelectedIndex=5;
+                Expect("H1.2 unreadable record retains source",!summary.IsVisible && !filter.IsVisible && details.Detail.Text.Contains("operation-broken.json"));
+                details.AllHistory.IsChecked=false;
+                details.HistoryLimit.Text="0";
+                Expect("H1.1 invalid clears display",details.HistoryCount.Text=="" && !details.Export.IsEnabled && !filter.IsVisible &&
+                    !summary.IsVisible && details.Detail.Text.Contains("請輸入"));
+            }
+            check("H1.1-3 history details"+(missing.Count==0 ? "" : " missing "+string.Join(" | ",missing)),missing.Count==0);
+        }
+        finally {details.Close();}
+
         int queries=0;
         var offer=new UpgradeOffer(new Version(1,0,2),"https://example.invalid/fixture.msi",new string('A',64),512);
         var updates=new ArchiveWindow(store,[],true)

@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace LocalSweep;
 
@@ -13,6 +14,7 @@ public partial class StatusWindow : Window
     private readonly Func<CancellationToken,CpuWatch?,Task<StatusSnapshot>> sample;
     private readonly Func<bool,string?> pickPath;
     private StatusSnapshot? displayed;
+    private readonly DispatcherTimer freshness=new(){Interval=TimeSpan.FromSeconds(1)};
     private FileStream? recording;
     private long rows;
     private long generation;
@@ -30,6 +32,7 @@ public partial class StatusWindow : Window
         InitializeComponent();
         DescribeSettings();
         Viewport.Fit(this);
+        freshness.Tick+=(_,_)=>UpdateFreshness();
         Loaded+=(_,_)=>Start();
         Closed+=(_,_)=>{ Stop(); EndRecording(); };
     }
@@ -67,6 +70,24 @@ public partial class StatusWindow : Window
         generation++;
         sampling?.Cancel();
         sampling=null;
+        UpdateFreshness();
+    }
+
+    private void UpdateFreshness()
+    {
+        // Check while the next sample is pending. Each sample already waits at least 500 ms.
+        freshness.IsEnabled=sampling!=null && displayed!=null;
+        if(freshness.IsEnabled && displayed is { } snapshot && snapshot.CollectedAt!=default)
+        {
+            var age=DateTimeOffset.Now-snapshot.CollectedAt;
+            if(age.TotalSeconds>=Math.Max(1,2*Settings.Interval.TotalSeconds))
+            {
+                StaleNotice.Text=$"資料可能已過期 · 已 {(long)age.TotalSeconds:N0} 秒未更新";
+                StaleNotice.Visibility=Visibility.Visible;
+                return;
+            }
+        }
+        StaleNotice.Visibility=Visibility.Collapsed;
     }
 
     private async void Start()
@@ -78,7 +99,8 @@ public partial class StatusWindow : Window
         var token=lifetime.Token;
         var watch=Settings.Alerts ? new CpuWatch(Settings.Threshold,Settings.Window) : null;
         Pause.Content="暫停";
-        Timestamp.Text="正在取樣…";
+        Timestamp.Text=displayed==null ? "正在取樣…" : $"正在取樣 · 上次更新於 {displayed.CollectedAt:HH:mm:ss}";
+        UpdateFreshness();
         UpdateRecording();
         try
         {
@@ -106,7 +128,7 @@ public partial class StatusWindow : Window
             Notice.Text=$"無法讀取即時資料（{ex.GetType().Name}）";
             Pause.Content="重新取樣";
         }
-        finally { if (generation==current) sampling=null; }
+        finally { if (generation==current) { sampling=null; UpdateFreshness(); } }
     }
 
     private void PauseClick(object sender,RoutedEventArgs e)
@@ -114,7 +136,7 @@ public partial class StatusWindow : Window
         if (sampling==null) { Start(); return; }
         Stop();
         Pause.Content="繼續";
-        Timestamp.Text="已暫停 · "+Timestamp.Text;
+        Timestamp.Text=displayed==null ? "已暫停 · 尚無快照" : $"已暫停 · 快照時間 {displayed.CollectedAt:HH:mm:ss}";
         UpdateRecording();
     }
     private void CloseClick(object sender,RoutedEventArgs e) => Close();
@@ -227,6 +249,7 @@ public partial class StatusWindow : Window
         if (recording==null) UpdateRecording();
         Cards.Visibility=Visibility.Visible;
         Timestamp.Text=$"更新於 {data.CollectedAt:HH:mm:ss} · — 表示資料不足";
+        UpdateFreshness();
         Health.Text=data.HealthScore.HasValue ? $"{data.HealthScore} / 100" : "未評分";
         Basis.Text=data.HealthBasis;
         var up=TimeSpan.FromSeconds(data.UptimeSeconds);
@@ -237,8 +260,8 @@ public partial class StatusWindow : Window
         Memory.Text=$"記憶體   {Percent(data.MemoryPercent)}";
         Meter(MemoryBar,data.MemoryPercent);
         MemoryLeader.Text=data.TopMemoryProcess is { } top
-            ? $"工作集最大 · {top.Name}（PID {top.Id}） {top.WorkingSetBytes/1048576d:N1} MiB"
-            : "工作集最大 · 無可用資料";
+            ? $"總工作集最大 · {top.Name}（PID {top.Id}） {top.WorkingSetBytes/1048576d:N1} MiB"
+            : "總工作集最大 · 無可用資料";
         MemoryAlert.Text="記憶體用量偏高，已超過 88%。";
         MemoryAlert.Visibility=data.MemoryDiagnosis==null ? Visibility.Collapsed : Visibility.Visible;
         Available.Text=$"可用 {Size(data.AvailableMemoryBytes)}  /  共 {Size(data.TotalMemoryBytes)}";

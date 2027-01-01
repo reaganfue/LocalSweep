@@ -8,7 +8,7 @@ using System.Windows.Threading;
 internal static class StatusSettingsChecks
 {
     private static StatusSnapshot Sample() => new(
-        new DateTimeOffset(2026,1,15,12,30,0,TimeSpan.Zero),"Monitor fixture",3600,
+        DateTimeOffset.Now,"Monitor fixture",3600,
         25,[20,30],8L<<30,4L<<30,[new(@"C:\","NTFS",100L<<30,50L<<30,true)],1000,2000,
         new(true,false,null,null,null),[new("LAN",1024,4096)],6,
         [new(1,"alpha",25,64L<<20),new(2,"beta",22,96L<<20),new(3,"gamma",18,128L<<20),
@@ -46,6 +46,10 @@ internal static class StatusSettingsChecks
             check("G1.1 monitor controls and memory leader"+(missing.Count==0 ? "" : " missing "+string.Join(", ",missing)),
                 missing.Count==0);
             save("statusSettings",window);
+            window.MonitorSettings.IsExpanded=false;
+            window.TopProcesses.BringIntoView();
+            await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+            save("statusProcesses",window);
         }
         finally { window.Close(); }
         await Interact(check,save);
@@ -89,8 +93,9 @@ internal static class StatusSettingsChecks
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,button));
         }
         async Task Idle() => await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
-        var first=Sample();
-        var second=first with {CollectedAt=first.CollectedAt.AddSeconds(2),Platform="Second",AvailableMemoryBytes=0};
+        var gaps=new List<string>();
+        bool Stale()=>window.FindName("StaleNotice") is TextBlock {IsVisible:true} notice &&
+            notice.Text.Contains("過期") && notice.Text.Contains("秒");
         try
         {
             window.Show();
@@ -119,12 +124,18 @@ internal static class StatusSettingsChecks
                 watch.Check([(1,1L,"worker",71)],TimeSpan.Zero).Length==0 &&
                 watch.Check([(1,1L,"worker",71)],TimeSpan.FromSeconds(59)).Length==0 &&
                 watch.Check([(1,1L,"worker",71)],TimeSpan.FromMinutes(1)).Length==1);
+            var first=Sample();
+            var second=first with {CollectedAt=first.CollectedAt.AddSeconds(2),Platform="Second",AvailableMemoryBytes=0};
             calls[0].Reply.SetResult(first with {Platform="Stale"});
             calls[1].Reply.SetResult(first);
             using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                 while(calls.Count<3) await Task.Delay(10,timeout.Token);
             check("G1.1 active interval accepts a second request and shows the latest generation",
                 window.SystemInfo.Text.Contains(first.Platform) && ReferenceEquals(calls[1].Watch,calls[2].Watch));
+            if(Stale()) gaps.Add("fresh sample marked stale");
+            if(!window.MemoryLeader.Text.Contains("總工作集最大") ||
+                window.FindName("ProcessBasis") is not TextBlock {IsVisible:true} basis || !basis.Text.Contains("總工作集"))
+                gaps.Add("S2.1 total working set labels");
             Click(window.SaveSnapshot);
             Click(window.RecordStream);
             check("G1.1 cancel both file pickers without creating a file",
@@ -138,12 +149,20 @@ internal static class StatusSettingsChecks
             Click(window.RecordStream);
             check("G1.1 stream publishes a complete line while recording",
                 Lines(stream,true) is [var row] && Matches(row,first));
+            // Leave the next request pending. A warning must not require another sample or emit a stream row.
+            using(var limit=new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+                while(!Stale() && !limit.IsCancellationRequested) await Task.Delay(40);
+            if(!Stale() || calls.Count!=3 || Lines(stream,true).Length!=1) gaps.Add("S1.1 pending sample warning");
+            window.MonitorSettings.IsExpanded=false;
+            save("statusDelayed",window);
             Click(window.Pause);
             calls[2].Reply.SetResult(first with {Platform="Late"});
             await Idle();
             check("G1.1 pause suppresses a late response in the UI and stream",
                 calls[2].Token.IsCancellationRequested && window.SystemInfo.Text.Contains(first.Platform) &&
                 window.StreamStatus.Text.Contains("暫停") && Lines(stream,true).Length==1);
+            if(Stale() || !window.Timestamp.Text.Contains("暫停")) gaps.Add("S1.1 pause");
+            window.MonitorSettings.IsExpanded=true;
             window.SampleInterval.Text="24h";
             window.CpuWindow.Text="1ms";
             window.CpuAlerts.IsChecked=false;
@@ -155,6 +174,7 @@ internal static class StatusSettingsChecks
             check("G1.1 resume without alerts starts without a CPU watch",calls.Count==4 && calls[3].Watch==null);
             calls[3].Reply.SetResult(second);
             await Idle();
+            if(Stale() || !window.Timestamp.Text.Contains("更新於")) gaps.Add("S1.1 recovery");
             check("G1.1 high memory keeps both the diagnosis and independent leader",
                 window.MemoryAlert.IsVisible && window.MemoryLeader.Text.Contains("MemoryLeader") &&
                 window.SystemInfo.Text.Contains(second.Platform));
@@ -167,8 +187,9 @@ internal static class StatusSettingsChecks
             check("G1.1 a paused snapshot can be saved but cannot start a recording",
                 window.SaveSnapshot.IsEnabled && !window.RecordStream.IsEnabled);
             Click(window.Pause);
-            calls[^1].Reply.SetResult(second);
+            calls[^1].Reply.SetResult(second with {CollectedAt=DateTimeOffset.Now.AddHours(-1)});
             await Idle();
+            if(Stale()) gaps.Add("S1.1 24h interval");
             var originalStream=File.ReadAllBytes(stream);
             Click(window.RecordStream);
             chosen=json;
@@ -183,6 +204,7 @@ internal static class StatusSettingsChecks
             Click(window.ApplySettings);
             calls[^1].Reply.SetException(new IOException("Synthetic sample failure"));
             await Idle();
+            if(Stale()) gaps.Add("S1.1 interruption");
             check("G1.1 a failed sample ends recording and disables stale exports",
                 Lines(interrupted).Length==1 && !window.SaveSnapshot.IsEnabled && !window.RecordStream.IsEnabled &&
                 window.Timestamp.Text.Contains("中斷"));
@@ -193,6 +215,17 @@ internal static class StatusSettingsChecks
             check("G1.1 recovery clears a missing leader and restarts without auto-recording",
                 window.MemoryLeader.Text.Contains("無可用資料") && !window.MemoryAlert.IsVisible &&
                 window.RecordStream.IsEnabled && Lines(interrupted).Length==1);
+            if(!window.MemoryLeader.Text.Contains("總工作集")) gaps.Add("S2.1 unavailable leader label");
+            window.SampleInterval.Text="1ms";
+            Click(window.ApplySettings);
+            calls[^1].Reply.SetResult(first with {CollectedAt=DateTimeOffset.Now.AddSeconds(-5)});
+            using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                while(calls[^1].Reply.Task.IsCompleted) await Task.Delay(10,timeout.Token);
+            if(!Stale()) gaps.Add("S1.1 late snapshot");
+            calls[^1].Reply.SetResult(second with {CollectedAt=DateTimeOffset.Now});
+            await Idle();
+            if(Stale() || !window.SystemInfo.Text.Contains("Second")) gaps.Add("S1.1 automatic recovery");
+            check("S1.1 freshness and S2.1 total working set"+(gaps.Count==0 ? "" : " missing "+string.Join(", ",gaps)),gaps.Count==0);
             chosen=closing;
             Click(window.RecordStream);
         }

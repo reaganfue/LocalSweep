@@ -3,7 +3,9 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cmd=Join-Path $root 'LocalSweep.cmd'
 if (!(Test-Path -LiteralPath $cmd -PathType Leaf)) { throw 'Missing repository root LocalSweep.cmd' }
-$build=if (Test-Path -LiteralPath "$root\artifacts\build-rp02") { 'build-rp02' }
+$build=if (Test-Path -LiteralPath "$root\artifacts\build-status01") { 'build-status01' }
+       elseif (Test-Path -LiteralPath "$root\artifacts\build-h101") { 'build-h101' }
+       elseif (Test-Path -LiteralPath "$root\artifacts\build-rp02") { 'build-rp02' }
        elseif (Test-Path -LiteralPath "$root\artifacts\build-parity01") { 'build-parity01' }
        elseif (Test-Path -LiteralPath "$root\artifacts\ux-ready") { 'ux-ready\artifacts\build-ci' }
        elseif (Test-Path -LiteralPath "$root\artifacts\build-v2201") { 'build-v2201' } else { 'build-ci' }
@@ -99,6 +101,10 @@ try {
     Assert-LauncherRefusal 'incomplete parity build must not fall back to earlier candidates' 'build-parity01'
     $null=New-Item -ItemType Directory -Path "$tmp\artifacts\build-rp02"
     Assert-LauncherRefusal 'incomplete rp02 build must not fall back to parity01' 'build-rp02'
+    $null=New-Item -ItemType Directory -Path "$tmp\artifacts\build-h101"
+    Assert-LauncherRefusal 'incomplete h101 build must not fall back to rp02' 'build-h101'
+    $null=New-Item -ItemType Directory -Path "$tmp\artifacts\build-status01"
+    Assert-LauncherRefusal 'incomplete status01 build must not fall back to h101' 'build-status01'
 
     $result=@(& $cmd)
     if ($LASTEXITCODE -or !($result -like 'PASS LocalSweep 1.0.1 - 9 files*')) {

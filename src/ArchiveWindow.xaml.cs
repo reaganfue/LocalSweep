@@ -73,7 +73,9 @@ public partial class ArchiveWindow : Window
         }
         var rows=all ? history : history.Take(count).ToArray();
         History.ItemsSource=rows;
-        HistoryCount.Text=$"顯示 {rows.Length:N0} 筆";
+        int unreadable=rows.Count(e=>e.Unreadable);
+        HistoryCount.Text=$"{rows.Length-unreadable:N0} 次操作 · {rows.Sum(e=>e.Items.LongLength):N0} 項"+
+            (unreadable>0 ? $" · 無法讀取 {unreadable:N0} 筆" : "");
         if(rows.Length>0) History.SelectedIndex=0;
         else Detail.Text="目前沒有紀錄。";
         Export.IsEnabled=true;
@@ -81,8 +83,42 @@ public partial class ArchiveWindow : Window
     }
     private void ShowRecord(object sender,SelectionChangedEventArgs args)
     {
-        if(History.SelectedItem is OperationEvent e)
-            Detail.Text=e.Root+"\n"+e.Summary+"\n"+string.Join("\n\n",e.Items.Select(i=>$"{i.Status}　{Units.Format(i.Bytes)}\n{i.Path}\n{i.Note}"));
+        ReviewOnly.Visibility=ResultSummary.Visibility=Visibility.Collapsed;
+        ReviewOnly.IsChecked=false;
+        ResultSummary.Text="";
+        if(History.SelectedItem is not OperationEvent e) return;
+        if(e.Operation is "回收" or "復原")
+        {
+            // Older archives store the displayed status, not a structured outcome.
+            int done=0,skipped=0,failed=0,unknown=0,pending=0,other=0;
+            foreach(var item in e.Items)
+                switch(item.Status)
+                {
+                    case "已回收" or "已回收 · 已處理" when e.Operation=="回收":
+                    case "已復原" when e.Operation=="復原": done++; break;
+                    case "已略過": skipped++; break;
+                    case "失敗": failed++; break;
+                    case "結果不明": unknown++; break;
+                    case "未執行": pending++; break;
+                    default: other++; break;
+                }
+            ResultSummary.Text=$"成功 {done:N0}　略過 {skipped:N0}　失敗 {failed:N0}　結果不明 {unknown:N0}　未執行 {pending:N0}"+
+                (other>0 ? $"　未分類 {other:N0}" : "");
+            ReviewOnly.Visibility=ResultSummary.Visibility=Visibility.Visible;
+        }
+        ShowDetails(e);
+    }
+    private void FilterDetails(object sender,RoutedEventArgs args)
+    {
+        if(ReviewOnly.Visibility==Visibility.Visible && History.SelectedItem is OperationEvent e) ShowDetails(e);
+    }
+    private void ShowDetails(OperationEvent e)
+    {
+        var items=ReviewOnly.IsChecked==true
+            ? e.Items.Where(i=>i.Status is "失敗" or "結果不明" or "未執行") : e.Items;
+        var text=string.Join("\n\n",items.Select(i=>$"{i.Status}　{Units.Format(i.Bytes)}\n{i.Path}\n{i.Note}"));
+        Detail.Text=e.Root+"\n"+e.Summary+"\n"+(text.Length==0 && ReviewOnly.IsChecked==true ? "沒有需核對的項目。" : text);
+        Detail.ScrollToHome();
     }
     private void AddClick(object sender,RoutedEventArgs args)
     {
