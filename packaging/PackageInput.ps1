@@ -1,6 +1,6 @@
 # The pinned SDK publishes a WPF single-file app plus five native dependencies.
 # Keep the product identity stable for this release across repeat builds.
-$productCode = '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}'
+$productCode = '{43EAC42B-8520-435B-B715-6231FE9EF06F}'
 $upgradeCode = '{4B8F7ABC-02B2-428B-BC2C-267528845E81}'
 . "$PSScriptRoot\BuildInputs.ps1"
 $payload = [ordered]@{
@@ -30,8 +30,9 @@ function Assert-PackageDirectory([string]$Path, [switch]$AllowNew) {
     return $full
 }
 
-function Get-PackageFiles([string]$Root, [string]$ReleaseVersion) {
-    if ($ReleaseVersion -cne '1.0.1') { throw 'Review the product and dependencies before changing the release version.' }
+function Get-PackageFiles([string]$Root, [string]$ReleaseVersion, [switch]$LegacyCandidate) {
+    $expectedVersion = if ($LegacyCandidate) { '1.0.1' } else { '1.0.2' }
+    if ($ReleaseVersion -cne $expectedVersion) { throw 'Review the product and dependencies before changing the release version.' }
     foreach ($folder in @('', 'engine/')) {
         $path = Join-Path $Root $folder
         foreach ($item in Get-ChildItem -LiteralPath $path -Force) {

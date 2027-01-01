@@ -30,7 +30,7 @@ if ($Retest) {
         (Get-FileHash -LiteralPath "$work\before-run.vmx.backup").Hash) { throw 'Unexpected pre-retest VMX' }
     Assert-LocalFile "$work\$id.log"
     $bytes=[IO.File]::ReadAllBytes("$work\$id.log")
-    $actual=(Get-FileHash -LiteralPath "$release\LocalSweep-1.0.1-win-x64.msi").Hash
+    $actual=(Get-FileHash -LiteralPath "$release\LocalSweep-1.0.2-win-x64.msi").Hash
     $product=(Get-Content -LiteralPath "$release\manifest.json" -Raw | ConvertFrom-Json).productCode
     Assert-RetestTranscript $bytes $Machine $id $actual $approval.batch $product
     Write-Output "PASS $Machine $id Windows 11 / retest batch $($approval.batch) / receipt $work\$id.log"
@@ -45,8 +45,11 @@ if ($LabRoot) {
         throw 'Invalid Windows 11 run reservation'
     }
     $id=$Matches[1]; $hash=$Matches[2]; $batch=$Matches[3]
-    Assert-ReleaseFiles $release $batch
-    $actual=(Get-FileHash -LiteralPath "$release\LocalSweep-1.0.1-win-x64.msi").Hash
+    # The original interrupted v2201 run is evidence for history checks only.
+    $historical=$Supplement -and $BuildId -ceq 'v2201'
+    $version=if ($historical) { '1.0.1' } else { '1.0.2' }
+    Assert-ReleaseFiles $release $batch -HistoricalSupplement:$historical
+    $actual=(Get-FileHash -LiteralPath "$release\LocalSweep-$version-win-x64.msi").Hash
     $product=(Get-Content -LiteralPath "$release\manifest.json" -Raw | ConvertFrom-Json).productCode
     Assert-LocalFile "$work\$id.log"
     $lines=@(Get-Content -LiteralPath "$work\$id.log")

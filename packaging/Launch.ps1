@@ -1,9 +1,11 @@
-﻿# Windows PowerShell 5.1. Launch only a reviewed unsigned 1.0.1 candidate.
+﻿# Windows PowerShell 5.1. Launch only a reviewed unsigned candidate.
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\PackageInput.ps1"
 
 $artifacts=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts'
 $ready=Join-Path $artifacts 'ux-ready'
+$v10201=Join-Path $artifacts 'build-v10201'
+$v10201Digest='105E50DF81E09C663AE60FB9065A8C61B9700A2AF6D9F592407A68C3D8B77E5E'
 $status01=Join-Path $artifacts 'build-status01'
 $status01Digest='3F0CC0E349FF3C25DFCF3CA985BAEEA03B5C931BD3B62EF36137546F1632AE1C'
 $h101=Join-Path $artifacts 'build-h101'
@@ -13,7 +15,10 @@ $rp02Digest='BDDF109CED9C85B216ABAE749F8F9F14F783C8C5A2B8183C670A2C397C9EE288'
 $parity=Join-Path $artifacts 'build-parity01'
 $parityDigest='ACFF4F4D8764A002CE71729AB318D00253D96DF5BD28FC07EDD1754B4DC50B7C'
 $guiDigest='A9AEE756455FC0BB9405491B22BB0340AFFF1C53F48C7AD5CC559D05DE513E89'
-if (Test-Path -LiteralPath $status01) {
+if (Test-Path -LiteralPath $v10201) {
+    $build=$v10201
+    $digest=$v10201Digest
+} elseif (Test-Path -LiteralPath $status01) {
     $build=$status01
     $digest=$status01Digest
 } elseif (Test-Path -LiteralPath $h101) {
@@ -40,6 +45,7 @@ if (Test-Path -LiteralPath $status01) {
         $rp02Digest
         $h101Digest
         $status01Digest
+        $v10201Digest
     )
 }
 # Do not try another build if the selected one is incomplete or changed.
@@ -58,6 +64,10 @@ try { $hash=(Get-FileHash -InputStream $inputStream -Algorithm SHA256).Hash }
 finally { $inputStream.Dispose() }
 if ($digest -cnotcontains $hash) { throw 'manifest.json 與核准的候選版本不符。' }
 
+# Only a previously approved digest can select the 1.0.1 identity.
+$legacy=$hash -cne $v10201Digest
+$version=if ($legacy) { '1.0.1' } else { '1.0.2' }
+if ($legacy) { $productCode='{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}' }
 $package=[Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
 # Keep the same files open for shared reading only from validation through
 # process creation. Never open a linked engine directory or payload file.
@@ -71,8 +81,8 @@ try {
         }
         $handles.Add([IO.File]::Open($item.FullName,'Open','Read','Read'))
     }
-    $files=@(Get-PackageFiles $app '1.0.1')
-    if ($package.version -cne '1.0.1' -or $package.productCode -cne $productCode -or
+    $files=@(Get-PackageFiles $app $version -LegacyCandidate:$legacy)
+    if ($package.version -cne $version -or $package.productCode -cne $productCode -or
         $files.Count -ne 9 -or $package.files.Count -ne $files.Count) { throw '候選套件版本或檔案數量不符。' }
     foreach ($file in $files) {
         $entry=@($package.files | Where-Object path -CEQ $file.path)
@@ -83,7 +93,7 @@ try {
 
     $exe=Join-Path $app 'LocalSweep.exe'
     if ($env:LOCALSWEEP_CHECK_ONLY -ceq '1') {
-        Write-Output "PASS LocalSweep 1.0.1 - 9 files - $exe"
+        Write-Output "PASS LocalSweep $version - 9 files - $exe"
         return
     }
     Start-Process -FilePath $exe -WorkingDirectory $app

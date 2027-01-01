@@ -1,8 +1,23 @@
 # LocalSweep
 
-LocalSweep 1.0.1 候選版是 Windows 11 x64 的繁體中文磁碟分析與清理工具。你可以用空間分布圖找出占用最多的資料夾、比對重複檔案、查詢桌面程式，或掃描快取和舊安裝檔，逐筆確認後再清理。
+LocalSweep 是為 Windows 11 x64 設計的繁體中文磁碟分析與清理工具。先找出空間用在哪裡，再決定哪些檔案要回收。你也可以在同一個視窗查看系統狀態、診斷磁碟及管理已安裝的程式。
 
-**維護入口**　先讀 [LocalSweep 專案指令](AGENTS.md) 與 [1.0.1 變更紀錄](CHANGELOG.md)。[Mole 功能對照](MOLE_PARITY.md) 分列 [CLI 與 GUI 差異](MOLE_PARITY.md#cli-gui)、[待辦與驗收例](MOLE_PARITY.md#next-work) 及 [正式驗收缺口](MOLE_PARITY.md#release-gaps)。十個命令都有視窗入口，仍有功能差距。
+**1.0.2 候選版 · 個人版 1.0 里程碑**　目前供本機使用，尚未簽章或正式發布。
+
+## 第一次使用
+
+已有核准套件時，直接雙擊專案根目錄的 [LocalSweep.cmd](LocalSweep.cmd)。只下載了原始碼，請先看[取得與啟動](#取得與啟動)。
+
+| 想做什麼 | 操作方式 |
+| --- | --- |
+| 找出占用空間的檔案 | 在「首頁總覽」選一個資料夾，按「完整掃描」。到「空間分析」查看分布圖、大型檔案和重複檔案。 |
+| 回收暫存檔 | 先做「快速掃描」，在「智慧清理」勾選要處理的項目，按「清理所選」，核對範圍後再按「確認回收」。 |
+| 執行需要管理員權限的維護 | 在「系統維護」選一項工作，按「以管理員身分診斷…」或「以管理員身分執行…」。回應 Windows 授權提示後，再核對目標。授權只適用於這一項，主視窗保留一般權限。 |
+| 追查操作結果 | 到「偏好與歷史紀錄」查看已保存的紀錄。可篩出失敗、結果不明或未執行的項目。歷史報告不能代替本次啟動的復原憑據。 |
+
+**維護入口**　先讀 [LocalSweep 專案指令](AGENTS.md) 與 [1.0.2 變更紀錄](CHANGELOG.md)。[Mole 功能對照](MOLE_PARITY.md) 分列 [CLI 與 GUI 差異](MOLE_PARITY.md#cli-gui)、[待辦與驗收例](MOLE_PARITY.md#next-work) 及 [正式驗收缺口](MOLE_PARITY.md#release-gaps)。十個命令都有視窗入口，仍有功能差距。
+
+## 清理前請留意
 
 **本版可實際移動檔案。** 掃描、勾選與演練維持唯讀。在「智慧清理」勾選後按「清理所選」，程式會自動核對及演練。請看清楚納入與略過的項目，再按「確認回收」。有額外影響的項目仍須另外勾選同意。若 Windows 詢問是否永久刪除，請按取消。一般清理不會永久刪除檔案或清空回收筒。「系統維護」中的「進階快取」會交由工具永久清除，須另行確認。
 
@@ -20,15 +35,15 @@ LocalSweep 1.0.1 候選版是 Windows 11 x64 的繁體中文磁碟分析與清�
 
 可攜版和安裝版提供相同的繁體中文介面。使用前請確認來源，以及隨附的 `SHA256SUMS.txt`。本次候選版的主程式與安裝包尚未做 Authenticode 簽章。雜湊可比對檔案，無法單獨證明發行者身分。
 
-- **可攜版**　將 `LocalSweep-1.0.1-win-x64.zip` 完整解壓至專用資料夾，再雙擊 `LocalSweep.exe`。請保留旁邊的五個 DLL 和 `engine` 資料夾。不要直接解壓到「下載」根目錄，程式會保護自身所在目錄與子目錄。
-- **安裝版**　確認來源後執行 `LocalSweep-1.0.1-win-x64.msi`，會要求安裝權限。從 `%ProgramFiles%\LocalSweep\LocalSweep.exe` 啟動。要移除時先關閉程式，再到 Windows「已安裝的應用程式」選 LocalSweep。安裝版 1.0.1 使用新的產品碼，沿用 1.0.0 的升級碼。同版本重建不構成升級。
+- **可攜版**　將 `LocalSweep-1.0.2-win-x64.zip` 完整解壓至專用資料夾，再雙擊 `LocalSweep.exe`。請保留旁邊的五個 DLL 和 `engine` 資料夾。不要直接解壓到「下載」根目錄，程式會保護自身所在目錄與子目錄。
+- **安裝版**　確認來源後執行 `LocalSweep-1.0.2-win-x64.msi`，會要求安裝權限。從 `%ProgramFiles%\LocalSweep\LocalSweep.exe` 啟動。要移除時先關閉程式，再到 Windows「已安裝的應用程式」選 LocalSweep。安裝版 1.0.2 使用新的產品碼，沿用 1.0.0 與 1.0.1 的升級碼。同版本重建不構成升級。
 - **首次使用**　先選一個資料夾做演練。縮小視窗時版面會一起縮放。文字過小可將視窗最大化。預設不儲存排除清單。勾選和復原憑據只在本次啟動期間有效。
 
 ### 從專案根目錄啟動候選版
 
-雙擊根目錄的 [LocalSweep.cmd](LocalSweep.cmd) 即可使用 `status01` 候選版。[啟動腳本](packaging/Launch.ps1) 優先選用 `artifacts\build-status01`。若目錄不存在，依序尋找 `artifacts\build-h101`、`artifacts\build-rp02`、`artifacts\build-parity01`、`artifacts\ux-ready`（使用其中的 `artifacts\build-ci`）、`artifacts\build-v2201`、`artifacts\build-ci`。選定後核對清單摘要及九個檔案。目錄不完整或核對失敗就停止，不會改開其他版本、自動下載或安裝。根目錄的 `app\LocalSweep.exe` 是一般建置的輸出，可能仍是舊版。
+已備妥 `artifacts\build-v10201` 時，雙擊根目錄的 [LocalSweep.cmd](LocalSweep.cmd) 即可啟動 1.0.2 候選版。[啟動腳本](packaging/Launch.ps1) 優先選用這個目錄。若目錄不存在，依序尋找 `artifacts\build-status01`、`artifacts\build-h101`、`artifacts\build-rp02`、`artifacts\build-parity01`、`artifacts\ux-ready`（使用其中的 `artifacts\build-ci`）、`artifacts\build-v2201`、`artifacts\build-ci`。因此舊的工作目錄可能啟動先前核准的 1.0.1。選定後核對清單摘要及九個檔案。目錄不完整或核對失敗就停止，不會改開其他版本、自動下載或安裝。根目錄的 `app\LocalSweep.exe` 是一般建置的輸出，可能仍是舊版。
 
-剛取得原始碼時，請將已核對的 Windows build 候選套件中的 ZIP 解壓到 `artifacts\build-ci\app`，同批的 `manifest.json` 放在 `artifacts\build-ci\release`。也可在沒有 `build-ci` 的乾淨工作目錄執行 `pwsh -NoProfile -File .\Build.ps1 -Package -BuildId ci`。只有符合啟動器內核准摘要的套件才能啟動。
+剛取得原始碼時，請將已核對的 Windows build 候選套件中的 ZIP 解壓到 `artifacts\build-ci\app`，同批的 `manifest.json` 放在 `artifacts\build-ci\release`。也可在沒有 `build-ci` 的乾淨工作目錄執行 `pwsh -NoProfile -File .\Build.ps1 -Package -BuildId ci`。只有符合啟動器內核准摘要的套件才能啟動。若核對失敗，請先查看錯誤訊息中的路徑，確認 ZIP、清單與原始碼來自同一次建置對應的提交，勿混用不同批次或跳過核對。
 
 在專案根目錄執行以下命令可只檢查檔案，成功時會顯示版本、檔案數量與目標路徑。
 
@@ -367,7 +382,7 @@ pwsh -NoProfile -File .\packaging\Test-Release.ps1 -Directory .\artifacts\build-
 
 [大量查詢對照](tests/PerformanceChecks.cs) 比較五萬筆合成檔案索引的九組查詢，包含排序索引建立成本。驗證完整路徑、同容量排序、空字串、大小門檻與取消。初次建索引多一次排序及每筆一個參照，排序期間取消會在排序結束後捨棄結果。後續文字查詢在背景執行，只有最新查詢會更新畫面。數字不代表實際掃描磁碟速度或整個程式的記憶體峰值。
 
-[建置工作流程](.github/workflows/build.yml) 在 PR 與 main 推送時檢查，只有 main 推送保存套件。正式發布另需人工授權。維護者須先核對 main 建置的成品、隔離測試證據、發行內容及簽章狀態，並回讀 GitHub 的 `main` 分支保護及 `release` 環境的發布分支與審批限制。建立指向同一提交的 `v1.0.1` 標籤後，從 main 手動執行[發行工作流程](.github/workflows/release.yml)，提供建置執行編號、完整提交 SHA、已審閱的 `SHA256SUMS.txt` 自身的 SHA-256，以及該批 Windows 11 完整序列回執的 Base64。流程下載同批產物，核對草稿及遠端四個檔案的摘要，發布前再比對標籤與 main。若已存在同名發行、摘要不符或連線中斷，請先查看 GitHub 既有結果，勿直接重送。重新建置會產生新的套件識別碼及摘要，須重新驗收該批成品。
+[建置工作流程](.github/workflows/build.yml) 在 PR 與 main 推送時檢查，只有 main 推送保存套件。正式發布另需人工授權。維護者須先核對 main 建置的成品、隔離測試證據、發行內容及簽章狀態，並回讀 GitHub 的 `main` 分支保護及 `release` 環境的發布分支與審批限制。建立指向同一提交的 `v1.0.2` 標籤後，從 main 手動執行[發行工作流程](.github/workflows/release.yml)，提供建置執行編號、完整提交 SHA、已審閱的 `SHA256SUMS.txt` 自身的 SHA-256，以及該批 Windows 11 完整序列回執的 Base64。流程下載同批產物，核對草稿及遠端四個檔案的摘要，發布前再比對標籤與 main。若已存在同名發行、摘要不符或連線中斷，請先查看 GitHub 既有結果，勿直接重送。重新建置會產生新的套件識別碼及摘要，須重新驗收該批成品。
 
 候選版預設不簽章。正式簽章須使用具備 SignTool 及正式憑證的受控 Windows 建置環境，指定 `-SigningThumbprint`。先簽主程式再封裝，簽署 MSI 後才驗證及計算摘要。GitHub 上只允許 main 推送使用設定的 `LOCALSWEEP_SIGNING_RUNNER` 和 `LOCALSWEEP_SIGNER`，PR 使用託管環境。正式發布會檢查兩份簽章的信任、時間戳和指定簽署者。設定未完成、未簽章或缺同批 Windows 11 實測回執時不可發布。序列回執供受信任的維護者審閱，並非獨立的硬體證明。
 

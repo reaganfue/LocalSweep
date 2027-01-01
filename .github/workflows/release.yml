@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       commit_sha:
-        description: Approved 40-character main commit with existing v1.0.1 tag
+        description: Approved 40-character main commit with existing v1.0.2 tag
         type: string
         required: true
       windows11_receipt:

@@ -10,7 +10,8 @@ $msi='B'*64
 $batch='D'*64
 $old='702DD2D099489F6171B0571EA411AEFFDDA99F88906994F859D8B6F2FBAE8526'
 $third='6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F'
-$code='{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}'
+$code='{43EAC42B-8520-435B-B715-6231FE9EF06F}'
+$previousCode='{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}'
 $failures=0
 function Expect([string]$case,[bool]$ok) {
     if (!$ok) { "FAIL $case"; $script:failures++ } else { "PASS $case" }
@@ -88,7 +89,7 @@ $xml=[xml](Get-Content -Raw -LiteralPath "$base\lab\Autounattend.template.xml")
 Expect 'GPT and no wipe' ($xml.SelectSingleNode("//*[local-name()='Type' and text()='EFI']") -and
     $xml.SelectSingleNode("//*[local-name()='WillWipeDisk' and text()='false']") -and
     $xml.SelectSingleNode("//*[local-name()='InstallTo']/*[local-name()='PartitionID' and text()='3']"))
-Expect 'MSI major upgrade identity' (([xml](Get-Content "$base\src\LocalSweep.csproj" -Raw)).Project.PropertyGroup.Version -ceq '1.0.1' -and
+Expect 'MSI major upgrade identity' (([xml](Get-Content "$base\src\LocalSweep.csproj" -Raw)).Project.PropertyGroup.Version -ceq '1.0.2' -and
     (Get-Content "$base\src\UpgradeClient.cs" -Raw).Contains($code) -and (Get-Content "$base\packaging\PackageInput.ps1" -Raw).Contains($code))
 $messages=@(
     'ISOLATED 10.0.26100.0 Microsoft Windows 11 Enterprise LTSC Evaluation'
@@ -176,6 +177,9 @@ if(Get-Command Test-ProjectSupplement -ErrorAction SilentlyContinue){
 Expect 'resume only rejected project root, analysis and installer under a new lock' ($ok -and $inputScript.Contains('LocalSweep-Probe-Project.lock'))
 Expect 'project example in a local user workspace' ($inputScript.Contains('project ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)'))
 Expect 'Win11 full transcript' (Accepted $lines)
+$historical=$lines.Replace($code,$previousCode)
+Expect '1.0.1 evidence is supplemental only' ((Test-ProjectSupplement ($interrupted.Replace($code,$previousCode)) $stopped $last $machine $run $nextId $lastId $msi $batch $previousCode) -and
+    !(Test-ClientReceipt $historical $machine $run $msi $batch $previousCode))
 if (Get-Command Test-ClientReceipt -ErrorAction SilentlyContinue) {
     foreach($i in 0..($lines.Length-1)) {
         $copy=$lines.Clone()
@@ -206,7 +210,7 @@ Expect 'publish guarded by signatures and Win11 batch receipt' ($release.Contain
         @{productCode=$code} | ConvertTo-Json
     }
     function Get-FileHash([string]$LiteralPath) {
-        if ($LiteralPath -cne "$fixtureRoot\LocalSweep-1.0.1-win-x64.msi") { throw 'Wrong test MSI' }
+        if ($LiteralPath -cne "$fixtureRoot\LocalSweep-1.0.2-win-x64.msi") { throw 'Wrong test MSI' }
         @{Hash=$fixtureMsi}
     }
     foreach ($separator in @("`n","`r`n")) {

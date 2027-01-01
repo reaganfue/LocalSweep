@@ -24,7 +24,7 @@ function Test-CommandReport([string[]]$Arguments,[int]$Expected=0) {
     } finally { $child.Dispose() }
 }
 $version=Test-CommandReport @('--version')
-if(!$version.result.version) { throw 'No app version' }
+if($version.result.version -cne '1.0.2') { throw "Unexpected app version $($version.result.version)" }
 $scan=Test-CommandReport @('analyze',$fixture,'--debug','--out',$report)
 $saved=[IO.File]::ReadAllText($report) | ConvertFrom-Json
 if(!$scan.result -or !$saved.readOnly -or $saved.command -ne 'analyze' -or !$saved.diagnostics) {throw 'Missing CLI export'}

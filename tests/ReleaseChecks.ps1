@@ -6,7 +6,7 @@ function Assert-Contract($name,$ok) {
     if ($ok) { "PASS $name" } else { "FAIL $name"; $script:failures++ }
 }
 function Read-Source($path) { if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Raw } else { '' } }
-Assert-Contract 'v1 product metadata' ((Read-Source src/LocalSweep.csproj) -match '<Version>1\.0\.1</Version>')
+Assert-Contract 'v1 product metadata' ((Read-Source src/LocalSweep.csproj) -match '<Version>1\.0\.2</Version>')
 Assert-Contract 'DPI awareness' ((Read-Source src/app.manifest) -match 'PerMonitorV2')
 $vm=(Read-Source lab/New-Lab.ps1)+(Read-Source lab/LabHardware.ps1)
 Assert-Contract 'sparse private offline disk' ($vm.Contains('twoGbMaxExtentSparse') -and $vm.Contains('ethernet0.present = "FALSE"') -and $vm.Contains('parentCID=ffffffff') -and $vm.Contains('hgfs.disable = "TRUE"'))

@@ -211,13 +211,14 @@ internal static class Phase18Checks
         check("P18 reports are read-only",!CommandRouter.Parse(["uninstall","--list"]).Gui &&
             CommandRouter.Parse(["optimize","--gui"]).Gui && CommandRouter.Parse(["purge",area]).Path==area);
         var version=await CommandRouter.Report(CommandRouter.Parse(["--version"]),store,default);
-        check("P18 CLI version",JsonSerializer.Serialize(version).Contains("1.0.1"));
-        var offer=new {tag_name="v1.0.2",draft=false,prerelease=false,assets=new[]{new {
-            name="LocalSweep-1.0.2-win-x64.msi",browser_download_url="https://github.com/reaganfue/LocalSweep/releases/download/v1.0.2/LocalSweep-1.0.2-win-x64.msi",
+        check("P18 CLI version",JsonSerializer.Serialize(version).Contains("1.0.2"));
+        var offer=new {tag_name="v1.0.3",draft=false,prerelease=false,assets=new[]{new {
+            name="LocalSweep-1.0.3-win-x64.msi",browser_download_url="https://github.com/reaganfue/LocalSweep/releases/download/v1.0.3/LocalSweep-1.0.3-win-x64.msi",
             state="uploaded",digest="sha256:"+new string('a',64),size=100}}};
         string json=JsonSerializer.Serialize(offer);
         UpgradeOffer? Parse(string body)=>UpgradeClient.Parse(JsonSerializer.Deserialize<JsonElement>(body));
-        check("P18 asset identification and downgrade",Parse(json)?.Version.ToString()=="1.0.2" && Parse(json.Replace("1.0.2","0.9.0"))==null);
+        check("P18 asset identification and downgrade",Parse(json)?.Version.ToString()=="1.0.3" &&
+            Parse(json.Replace("1.0.3","1.0.2"))==null && Parse(json.Replace("1.0.3","0.9.0"))==null);
         check("P18 unverified assets refused",Refused(()=>Parse(json.Replace("github.com","example.org"))) &&
             Refused(()=>Parse(json.Replace("sha256:","sha1:"))) && !UpgradeClient.Matches(export,Parse(json)!));
     }

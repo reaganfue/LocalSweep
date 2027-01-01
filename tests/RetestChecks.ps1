@@ -38,7 +38,7 @@ function Add-RetestFixture($Path,[string]$Text) {
 # Neither files nor names here describe a real approval, VM disk, ISO or guest log.
 $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $machine='LS0123456789AB'
-$data=[ordered]@{purpose='LocalSweep-1.0.1-clean-retest';machine=$machine;buildId='fixture'
+$data=[ordered]@{purpose='LocalSweep-1.0.2-clean-retest';machine=$machine;buildId='fixture'
     commit=('a'*40);signer=('B'*40);batch=('C'*64);history=('D'*64);baseline=('E'*64)
     observation=('F'*64);descriptor=('1'*64);licenseEvidence=(Add-RetestFixture "$fixture\license-evidence.txt" 'TEST ONLY')
     capturedAt=[string]($now-60);approvedAt=[string]($now-10);expires=[string]($now+1200);licensedUntil=[string]($now+3600)}
@@ -117,7 +117,7 @@ Expect-Retest 'preserve excess trailing line for strict count' (@(ConvertFrom-Re
     }
     function Get-Content([string]$LiteralPath,[switch]$Raw) {
         if ($LiteralPath -cne "$fixture\release\manifest.json") { throw 'Unexpected fixture input' }
-        @{productCode='{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}';files=@(@{path='LocalSweep.exe';sha256=('2'*64)})+@(1..8)} | ConvertTo-Json -Depth 4
+        @{productCode='{43EAC42B-8520-435B-B715-6231FE9EF06F}';files=@(@{path='LocalSweep.exe';sha256=('2'*64)})+@(1..8)} | ConvertTo-Json -Depth 4
     }
     function Get-AuthenticodeSignature([string]$LiteralPath) {
         $state.seen+=[IO.Path]::GetExtension($LiteralPath)

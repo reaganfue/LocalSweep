@@ -38,7 +38,7 @@ if ($Retest) {
 } elseif (Test-Path -LiteralPath "$work\retest-attempt.lock") {
     throw 'Retest already reserved. Inspect the evidence.'
 }
-$package='LocalSweep-1.0.1-win-x64.msi'
+$package='LocalSweep-1.0.2-win-x64.msi'
 $old="$workspace\artifacts\build-v1805\release\LocalSweep-1.0.0-win-x64.msi"
 $third="$LabRoot\7z2606-x64.msi"
 foreach ($item in $old,$third,"$assets\SHA256SUMS.txt") { Assert-LocalFile $item }
@@ -105,7 +105,7 @@ $null=Assert-ClientDisk $work $ObservationHash $DescriptorHash
 $running=& "$vmware\vmrun.exe" -T ws list
 if ($LASTEXITCODE -ne 0 -or $running -match [regex]::Escape($work) -or
     (Get-ChildItem -LiteralPath $work -Filter '*.vmdk.lck' -Force)) { throw 'Guest must be shut down' }
-& "$([Environment]::SystemDirectory)\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "$workspace\packaging\Test-Package.ps1" -Source "$build\app" -Destination $assets -Version 1.0.1
+& "$([Environment]::SystemDirectory)\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "$workspace\packaging\Test-Package.ps1" -Source "$build\app" -Destination $assets -Version 1.0.2
 if ($LASTEXITCODE -ne 0) { throw 'Unverified payload' }
 
 $seed=Join-Path $work $id
@@ -118,7 +118,7 @@ $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
 $inputs="$build\inputs-$id"
 New-BuildInputs $workspace $inputs "$build\app"
 Publish-CheckedProbe "$env:DOTNET_ROOT\dotnet.exe" $inputs "$work\compiled-$id" $probe "$build\app"
-Copy-Item -LiteralPath "$PSScriptRoot\LabStart.ps1","$PSScriptRoot\GuestLicense.ps1",$old,$third,"$assets\$package","$assets\LocalSweep-1.0.1-win-x64.zip","$assets\manifest.json","$assets\SHA256SUMS.txt","$work\seed\machine.txt" -Destination $seed
+Copy-Item -LiteralPath "$PSScriptRoot\LabStart.ps1","$PSScriptRoot\GuestLicense.ps1",$old,$third,"$assets\$package","$assets\LocalSweep-1.0.2-win-x64.zip","$assets\manifest.json","$assets\SHA256SUMS.txt","$work\seed\machine.txt" -Destination $seed
 $hash=(Get-FileHash -LiteralPath "$assets\$package").Hash
 [IO.File]::WriteAllText("$seed\batch.sha256",$batch)
 [IO.File]::WriteAllText("$seed\run.txt",$id)

@@ -3,7 +3,8 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cmd=Join-Path $root 'LocalSweep.cmd'
 if (!(Test-Path -LiteralPath $cmd -PathType Leaf)) { throw 'Missing repository root LocalSweep.cmd' }
-$build=if (Test-Path -LiteralPath "$root\artifacts\build-status01") { 'build-status01' }
+$build=if (Test-Path -LiteralPath "$root\artifacts\build-v10201") { 'build-v10201' }
+       elseif (Test-Path -LiteralPath "$root\artifacts\build-status01") { 'build-status01' }
        elseif (Test-Path -LiteralPath "$root\artifacts\build-h101") { 'build-h101' }
        elseif (Test-Path -LiteralPath "$root\artifacts\build-rp02") { 'build-rp02' }
        elseif (Test-Path -LiteralPath "$root\artifacts\build-parity01") { 'build-parity01' }
@@ -15,7 +16,7 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $env:LOCALSWEEP_CHECK_ONLY='1'
     $selected=@(& $cmd)
-    if ($LASTEXITCODE -or $selected.Count -ne 1 -or $selected[0] -cne "PASS LocalSweep 1.0.1 - 9 files - $expected\LocalSweep.exe") {
+    if ($LASTEXITCODE -or $selected.Count -ne 1 -or $selected[0] -cne "PASS LocalSweep 1.0.2 - 9 files - $expected\LocalSweep.exe") {
         throw "Wrong root launcher target. Expected $expected\LocalSweep.exe, received $selected"
     }
     "PASS root launcher target $expected\LocalSweep.exe"
@@ -106,8 +107,11 @@ try {
     $null=New-Item -ItemType Directory -Path "$tmp\artifacts\build-status01"
     Assert-LauncherRefusal 'incomplete status01 build must not fall back to h101' 'build-status01'
 
+    $null=New-Item -ItemType Directory -Path "$tmp\artifacts\build-v10201"
+    Assert-LauncherRefusal 'incomplete 1.0.2 build must not fall back to status01' 'build-v10201'
+
     $result=@(& $cmd)
-    if ($LASTEXITCODE -or !($result -like 'PASS LocalSweep 1.0.1 - 9 files*')) {
+    if ($LASTEXITCODE -or !($result -like 'PASS LocalSweep 1.0.2 - 9 files*')) {
         throw "Launcher check failed: $result"
     }
     'PASS check-only from outside the project root'
