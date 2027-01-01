@@ -176,7 +176,7 @@ internal static class GuiReportChecks
         finally {details.Close();}
 
         int queries=0;
-        var offer=new UpgradeOffer(new Version(1,0,2),"https://example.invalid/fixture.msi",new string('A',64),512);
+        var offer=new UpgradeOffer(new Version(1,0,3),"https://example.invalid/fixture.msi",new string('A',64),512);
         var updates=new ArchiveWindow(store,[],true)
         {
             SaveReport=Capture,

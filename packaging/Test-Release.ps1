@@ -25,7 +25,7 @@ Assert-Refused 'failed run' { Assert-Approval $run $commit $commit $commit }
 Assert-Refused 'different checksums' { Assert-ReleaseFiles $root ('0'*64) }
 Assert-Refused 'missing release asset' { Assert-ReleaseFiles (Split-Path -Parent $root) $sha }
 $files=@(Get-ChildItem -LiteralPath $root -File)
-$tag='v1.0.1'
+$tag='v1.0.2'
 $draft=[pscustomobject]@{tag_name=$tag;draft=$true;assets=@(
     foreach ($file in $files) {
         [pscustomobject]@{name=$file.Name;state='uploaded';digest=('sha256:'+(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant())}

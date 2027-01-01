@@ -12,7 +12,7 @@ internal sealed record UpgradeOffer(Version Version,string Link,string Sha256,lo
 internal static class UpgradeClient
 {
     internal const string Repository="reaganfue/LocalSweep";
-    internal const string Product="{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}";
+    internal const string Product="{43EAC42B-8520-435B-B715-6231FE9EF06F}";
     internal static readonly Version Current=new(typeof(App).Assembly.GetName().Version!.ToString(3));
     private static readonly HttpClient Client=new(new HttpClientHandler{AllowAutoRedirect=false})
         { Timeout=TimeSpan.FromMinutes(5),DefaultRequestHeaders={ { "User-Agent","LocalSweep/"+Current } } };

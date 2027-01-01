@@ -19,7 +19,7 @@ internal static partial class Program
     {
         const string baseline="702DD2D099489F6171B0571EA411AEFFDDA99F88906994F859D8B6F2FBAE8526";
         const string third="6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F";
-        const string file="LocalSweep-1.0.1-win-x64";
+        const string file="LocalSweep-1.0.2-win-x64";
         string sum=Media+"SHA256SUMS.txt";
         string batch=Hash(sum);
         var lines=File.ReadAllLines(sum);

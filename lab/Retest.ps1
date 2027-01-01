@@ -47,7 +47,7 @@ function Read-RetestApproval([string]$Build,[string]$Pin,[string]$Machine,[strin
             }
             $a[$p.Name]=$p.Value.GetString()
         }
-        if ($a.Count -ne $fields.Count -or $a.purpose -cne 'LocalSweep-1.0.1-clean-retest' -or
+        if ($a.Count -ne $fields.Count -or $a.purpose -cne 'LocalSweep-1.0.2-clean-retest' -or
             $a.machine -cne $Machine -or $a.buildId -cne $BuildId -or $a.buildId -ieq 'v2201' -or
             $a.commit -cnotmatch '\A[a-f0-9]{40}\z' -or $a.signer -cnotmatch '\A[A-F0-9]{40}\z') {
             throw 'Retest identity mismatch'
@@ -100,9 +100,9 @@ function Assert-RetestSignatures([string]$Build,$Approval) {
     $exe="$Build\app\LocalSweep.exe"
     Assert-LocalFile $exe
     if ($entry.Count -ne 1 -or $manifest.files.Count -ne 9 -or
-        $manifest.productCode -cne '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}' -or
+        $manifest.productCode -cne '{43EAC42B-8520-435B-B715-6231FE9EF06F}' -or
         (Get-FileHash -LiteralPath $exe).Hash -cne $entry[0].sha256) { throw 'Unexpected retest executable' }
-    foreach ($file in $exe,"$release\LocalSweep-1.0.1-win-x64.msi") {
+    foreach ($file in $exe,"$release\LocalSweep-1.0.2-win-x64.msi") {
         $sig=Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop
         if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignatureType -ne 'Authenticode' -or
             $sig.SignerCertificate.Thumbprint -cne $Approval.signer -or

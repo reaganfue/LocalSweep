@@ -1,5 +1,7 @@
 # Mole Windows 與 LocalSweep 的功能對照
 
+1.0.2 候選版沿用下列功能與差距。此次更新版本、套件識別和[首次使用指南](README.md#第一次使用)，未重新比對上游。正式發布仍需[同批簽章與完整驗收](#release-gaps)。
+
 ## 1.0.1 工作版複查
 
 **十個命令都有 GUI 入口，七項仍有功能缺口，安裝包核心規則相近，更新與移除採不同發行機制。** 固定比對 [LocalSweep 021b7af](https://github.com/reaganfue/LocalSweep/commit/021b7af5aaf7d99c353362b8bda1f7f899ae17fb) 與 [Mole Windows 55f36fe](https://github.com/tw93/Mole/blob/55f36feed45af8dccee4dad237634c8d1a64187b/README.md#L64-L99)。查閱[命令](src/CommandRouter.cs)、[視窗入口](src/ToolsFlow.cs)及執行端。此處記錄原始碼能力，沒有逐一實測每種 Windows 環境。已有入口不能證明功能完全相同。

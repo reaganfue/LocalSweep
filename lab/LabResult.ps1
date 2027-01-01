@@ -50,7 +50,7 @@ $thirdDigest='6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F'
 function Test-ClientReceipt([string[]]$Lines,[string]$Machine,[string]$Run,[string]$Hash,[string]$Batch,[string]$Product) {
     if ($Machine -cnotmatch '^LS[A-F0-9]{12}$' -or $Run -cnotmatch '^[a-f0-9]{32}$' -or
         $Hash -cnotmatch '^[0-9A-F]{64}$' -or $Batch -cnotmatch '^[0-9A-F]{64}$' -or
-        $Product -cne '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}') { return $false }
+        $Product -cne '{43EAC42B-8520-435B-B715-6231FE9EF06F}') { return $false }
     $expected=Get-ClientPatterns $Hash $Batch $Product
     if ($Lines.Count -ne $expected.Count) { return $false }
     for ($i=0;$i -lt $expected.Count;$i++) {
@@ -127,7 +127,7 @@ function Test-ProjectSupplement($First,$Middle,$Tail,$Machine,$Run,$NextId,$Last
 function Test-ThirdStop([string[]]$First,[string]$Machine,[string]$Run,[string]$Hash,[string]$Batch,[string]$Product) {
     if ($Machine -cnotmatch '^LS[A-F0-9]{12}$' -or $Run -cnotmatch '^[a-f0-9]{32}$' -or
         $Hash -cnotmatch '^[0-9A-F]{64}$' -or $Batch -cnotmatch '^[0-9A-F]{64}$' -or
-        $Product -cne '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}' -or $First.Count -notin 13,14) { return $false }
+        $Product -cnotin '{1B7CABF1-02E2-4A43-97F4-5EB98FBE2A3C}','{43EAC42B-8520-435B-B715-6231FE9EF06F}' -or $First.Count -notin 13,14) { return $false }
     $prefix="$Machine $Run "
     $expected=Get-ClientPatterns $Hash $Batch $Product
     for($i=0;$i -lt 12;$i++){

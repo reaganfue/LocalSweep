@@ -86,7 +86,7 @@ internal static partial class Program
         if (prior==null) await Check("MSI",InstallAndRemove);
         else
         {
-            var digest=Hash(Media+"LocalSweep-1.0.1-win-x64.msi");
+            var digest=Hash(Media+"LocalSweep-1.0.2-win-x64.msi");
             Require(digest==File.ReadAllText(Media+"msi.sha256"),"MSI changed");
             Console.WriteLine("MSI "+digest);
             if (projectPrior!=null)
@@ -169,7 +169,7 @@ internal static partial class Program
         if(installer)
         {
             using(var copy=File.Open(path,FileMode.CreateNew,FileAccess.Write))
-            using(var source=File.OpenRead(Media+"LocalSweep-1.0.1-win-x64.msi")) source.CopyTo(copy);
+            using(var source=File.OpenRead(Media+"LocalSweep-1.0.2-win-x64.msi")) source.CopyTo(copy);
             File.SetCreationTimeUtc(path,DateTime.UtcNow.AddDays(-15));
             File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-15));
             spec=ExtendedSearch.Find(2,"",false,false,stop.Token).Single(s=>s.Path==path);
@@ -265,14 +265,14 @@ internal static partial class Program
 
     private static async Task InstallAndRemove()
     {
-        string package=Media+"LocalSweep-1.0.1-win-x64.msi";
+        string package=Media+"LocalSweep-1.0.2-win-x64.msi";
         string digest=Hash(package);
         Require(digest==File.ReadAllText(Media+"msi.sha256"),"MSI changed");
         Console.WriteLine("MSI "+digest);
         using var json=JsonDocument.Parse(File.ReadAllText(Media+"manifest.json"));
         var manifest=json.RootElement;
         var code=Guid.ParseExact(manifest.GetProperty("productCode").GetString()!,"B").ToString("B").ToUpperInvariant();
-        Require(manifest.GetProperty("version").GetString()=="1.0.1" && code==UpgradeClient.Product,"version");
+        Require(manifest.GetProperty("version").GetString()=="1.0.2" && code==UpgradeClient.Product,"version");
         var services=AppsWindows.Services();
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LocalSweep");
         var before=services.Read(default);
@@ -286,7 +286,7 @@ internal static partial class Program
         await RunInstaller(Setup(package),"upgrade");
         var inventory=services.Read(default);
         var selected=inventory.Items.Single(x=>x.Key.Equals(code,StringComparison.OrdinalIgnoreCase));
-        Require(selected is {Name:"LocalSweep",WindowsInstaller:true,Version:"1.0.1",Hive:RegistryHive.LocalMachine,
+        Require(selected is {Name:"LocalSweep",WindowsInstaller:true,Version:"1.0.2",Hive:RegistryHive.LocalMachine,
             View:RegistryView.Registry64} && services.ProductName(code)==selected.Name,"Invalid registration");
         var expected=manifest.GetProperty("files").EnumerateArray().Select(item=>
         {
@@ -339,8 +339,8 @@ internal static partial class Program
             guarded.Launch(start);
             await removal!;
         }
-        Require(!await RemovalService.RemoveGuestMsiAsync(code,"1.0.1",false,Dispatch,default) && removal==null,"Unexpected dispatch");
-        Require(await RemovalService.RemoveGuestMsiAsync(code,"1.0.1",true,Dispatch,default) && removal!=null,"MSI transition unverified");
+        Require(!await RemovalService.RemoveGuestMsiAsync(code,"1.0.2",false,Dispatch,default) && removal==null,"Unexpected dispatch");
+        Require(await RemovalService.RemoveGuestMsiAsync(code,"1.0.2",true,Dispatch,default) && removal!=null,"MSI transition unverified");
         Require(services.Read(default).Presence(selected)==AppPresence.Missing && services.ProductName(code)==null &&
             expected.All(path=>!File.Exists(path)) && (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any()),
             "Registration or installed content remains");

@@ -24,7 +24,7 @@ Get-LabResources $binding.LabRoot | Format-Table Machine,System,State,DiskBytes,
 - 經授權的 [Microsoft Windows 11 Enterprise LTSC 2024 評估版](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) 英文 x64，組建 26100.1742，索引 1。此批原始 ISO 長 5,112,850,432 位元組，本機 SHA-256 為 `67CEC5865EAA037A72DDC633A717A10A2BED50778862267223DDB9C60EF5DA68`。此值用於識別此次下載，沒有另取得廠商公布的同版雜湊。
 - 基線使用 `artifacts/build-v1805/release/LocalSweep-1.0.0-win-x64.msi`，SHA-256 為 `702DD2D099489F6171B0571EA411AEFFDDA99F88906994F859D8B6F2FBAE8526`。這是歷史候選包，重建無法代替。
 - 第三方樣本為 [7-Zip 26.06 x64 官方 MSI](https://github.com/ip7z/7zip/releases/tag/26.06)，檔名 `7z2606-x64.msi`，放在 LabRoot 根目錄，SHA-256 為 `6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F`。只在隔離客體安裝及解除安裝。
-- 本批目錄為 `artifacts/build-<BuildId>/release`，包含 1.0.1 的 ZIP、MSI、manifest.json、SHA256SUMS.txt。使用同批 `app`。若來自 CI，先比對核准的摘要及四個檔案，從原 ZIP 完整解壓到該批全新的 `app`，並核對同一版本的原始碼。不得為測試重建主程式或 MSI。若主程式、測試程式中的組件不一致，腳本會拒絕啟動。
+- 本批目錄為 `artifacts/build-<BuildId>/release`，包含 1.0.2 的 ZIP、MSI、manifest.json、SHA256SUMS.txt。使用同批 `app`。若來自 CI，先比對核准的摘要及四個檔案，從原 ZIP 完整解壓到該批全新的 `app`，並核對同一版本的原始碼。不得為測試重建主程式或 MSI。若主程式、測試程式中的組件不一致，腳本會拒絕啟動。
 
 ## 僅限首次建置全新客體
 
@@ -87,7 +87,7 @@ $binding = Get-RegisteredLab
 
 1. 在與成功 main 建置同提交的乾淨原始碼，以新的 BuildId 保存該次已簽章的四件原檔於 `artifacts/build-<BuildId>/release`。從該 ZIP 取出原封不動的九檔到同層新建的 `app`，不要在本機重建取代。核對 GitHub 執行、提交、簽章者和 SHA256SUMS.txt。使用相同 .NET SDK 10.0.405 與支援此 SDK 組件的 PowerShell 7.6。實驗室從該批已驗證的 `app` 取得分析器，製作測試光碟前比對 Probe 與 `app` 的八個外部相依檔。封裝與實驗室各自只在新的輸入副本把文字 CRLF 轉 LF，核對 EXE 與 GuestProbe 內具名 LocalSweep.dll 的完整內容。交付檔案一律逐位元組檢查。
 2. 在同一建置目錄、release 外，留存經核實的非空 `license-evidence.txt` 與獨立審核的 `retest-approval.json`，不得放入金鑰或密碼。核准人要查證授權、原機關機、完整基線來源、保留全部歷史及可安全復原的事實。核准文件是 UTF-8 無 BOM 的單一物件，最多 8192 位元組，以下欄位全為字串且各出現一次。以另外保存並經核准的文件原始位元組 SHA-256 作為 `-RetestApprovalHash`。程式只驗證綁定與條件，無法替人判斷文件來源可信，禁止就地對現況產生核准值。
-   - `purpose` 固定為 `LocalSweep-1.0.1-clean-retest`，另有 `machine`、`buildId`、`commit`（40 位小寫）、`signer`（已核准的簽署憑證指紋，40 位大寫）。
+   - `purpose` 固定為 `LocalSweep-1.0.2-clean-retest`，另有 `machine`、`buildId`、`commit`（40 位小寫）、`signer`（已核准的簽署憑證指紋，40 位大寫）。
    - `batch`、`observation`、`descriptor`、`licenseEvidence` 分別為 SHA256SUMS.txt、原 disk-observation.json、獲核准的停機磁碟描述檔、授權佐證的 SHA-256。這些和下列兩個欄位均為 64 位大寫十六進位。
    - `baseline` 必須來自首次測試預約前已留存的 lab.vmx、disk.vmdk、nvram、disk-s001.vmdk 至 disk-s019.vmdk **全部內容**。依此順序將各檔大寫 SHA-256、兩個空格、檔名和 LF 串成 UTF-8 無 BOM 清單，再取 SHA-256。`history` 同法依序納入 setup.log、disk-observation.json、before-run.vmx.backup、before-third.vmx.backup、before-project.vmx.backup，再依序納入 attempt.lock、third-attempt.lock、project-attempt.lock，每個鎖後緊接其指定的原始 log。原始檔的建立時間及既有磁碟觀察檢查仍須吻合。
    - `capturedAt`、`approvedAt`、`expires`、`licensedUntil` 為十位 UTC Unix 秒。基線擷取須早於首次鎖及核准，核准有效區間含起點、不含終點，終點不得晚於授權截止。
