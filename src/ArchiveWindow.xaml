@@ -54,16 +54,21 @@
                         <TextBlock Text="操作紀錄" Style="{StaticResource Headline}"/>
                     </DockPanel>
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,7,0,10" TextWrapping="Wrap"
-                        Text="歷史僅供查閱，無法據此復原。匯出目前範圍內的所有紀錄，含本次未保存的紀錄與完整路徑。"/>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        Text="歷史僅供查閱，無法據此復原。匯出包含所選範圍的全部明細、本次未保存的紀錄與完整路徑。"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                         <TextBlock Text="最近"/>
                         <TextBox Name="HistoryLimit" Width="54" Padding="6,4" Margin="6,0" AutomationProperties.Name="最近紀錄筆數，1 至 200" IsEnabled="False"/>
                         <TextBlock Text="筆（1–200）"/>
                         <CheckBox Name="AllHistory" Content="全部" Margin="10,0" VerticalAlignment="Center" IsEnabled="False"/>
-                        <TextBlock Name="HistoryCount" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
-                    </StackPanel>
+                        <TextBlock Name="HistoryCount" Style="{StaticResource Caption}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
                     <ComboBox Name="History" DockPanel.Dock="Top" Height="34" DisplayMemberPath="Caption" SelectionChanged="ShowRecord" AutomationProperties.Name="選取歷史紀錄"/>
-                    <TextBox Name="Detail" Margin="0,10,0,0" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="#F3F7FD" Padding="10" AutomationProperties.Name="完整紀錄"/>
+                    <TextBlock Name="ResultSummary" DockPanel.Dock="Top" Visibility="Collapsed" TextWrapping="Wrap"
+                               Margin="0,9,0,0" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+                    <CheckBox Name="ReviewOnly" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,8,0,0"
+                              Checked="FilterDetails" Unchecked="FilterDetails" Content="僅顯示需核對項目（失敗、結果不明、未執行）"
+                              ToolTip="只篩選這筆明細。統計和匯出仍包含全部項目。"/>
+                    <TextBox Name="Detail" Margin="0,10,0,0" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="#F3F7FD" Padding="10" AutomationProperties.Name="操作紀錄明細"/>
                 </DockPanel>
             </Border>
         </Grid>

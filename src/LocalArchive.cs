@@ -23,6 +23,7 @@ internal sealed record ExclusionChanges(bool Saved,int Count,string[] Added,stri
 internal sealed record EventItem(string Path,long Bytes,string Status,string Note);
 internal sealed record OperationEvent(DateTime Time,string Operation,string Root,EventItem[] Items)
 {
+    internal bool Unreadable {get;init;}
     public long? MovedBytes {get;init;}
     public DriveReading? Space {get;init;}
     public string Caption=>$"{Time.ToLocalTime():yyyy/MM/dd HH:mm:ss}  {Operation} · {Items.Length:N0} 項";
@@ -173,7 +174,7 @@ internal sealed class LocalArchive(string? directory=null)
                 if(e.Items==null || e.Items.Any(i=>i==null)) throw new InvalidDataException();
                 items.Add(e);
             }
-            catch { items.Add(new(DateTime.MinValue,"無法讀取，請檢查紀錄",file,[])); }
+            catch { items.Add(new(DateTime.MinValue,"無法讀取，請檢查紀錄",file,[]){Unreadable=true}); }
         }
         return items.OrderByDescending(e=>e.Time).ToArray();
     }
